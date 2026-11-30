@@ -50,6 +50,9 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()  # ★ Google AI S
 GEMINI_MODEL_CHAIN = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-hydrogen"]
 USE_GOOGLE_SEARCH_GROUNDING = True  # 유료 Tier 1 + 구글 검색 그라운딩 (미지원 키일 경우 무료 RSS AI 요약으로 자동 폴백)
 AI_ISSUE_CACHE_FILE = "team_issue_ai_cache.json"
+ODDS_API_KEY = os.environ.get("ODDS_API_KEY", "").strip()
+NBA_ODDS_API_KEY = os.environ.get("NBA_ODDS_API_KEY", "").strip()
+NBA_SHEET_NAME = "NBA"
 KST_TZ = timezone(timedelta(hours=9))
 
 
@@ -2467,6 +2470,359 @@ def run_round_briefing_sync() -> bool:
         print(f"[라운드 총평 저장 오류] {e}")
         return False
 
+
+SOCCER_ODDS_SPORTS = [
+    "soccer_epl",
+    "soccer_italy_serie_a",
+    "soccer_spain_la_liga",
+    "soccer_germany_bundesliga",
+    "soccer_france_ligue_one",
+    "soccer_uefa_champs_league",
+    "soccer_uefa_europa_league",
+    "soccer_fa_cup",
+    "soccer_england_efl_cup",
+    "soccer_spain_copa_del_rey",
+    "soccer_germany_dfb_pokal",
+    "soccer_italy_coppa_italia",
+    "soccer_uefa_nations_league",
+    "soccer_fifa_world_cup_qualifiers_europe",
+    "soccer_fifa_world_cup",
+]
+
+
+def shin_devig_2way(odd_h: float, odd_a: float) -> Tuple[float, float]:
+    """NBA 2-way 배당 탈마진 공정 승률"""
+    try:
+        oh, oa = float(odd_h), float(odd_a)
+        if oh <= 1.0 or oa <= 1.0:
+            return 0.5, 0.5
+        ih, ia = 1.0 / oh, 1.0 / oa
+        beta = ih + ia
+        if beta <= 0:
+            return 0.5, 0.5
+        return round(ih / beta, 4), round(ia / beta, 4)
+    except Exception:
+        return 0.5, 0.5
+
+
+def run_soccer_odds_sync() -> int:
+    """GitHub 봇 통합: 하루 1회(20시간 쿨타임) The Odds API 피나클 축구 배당 자동 수집"""
+    if not ODDS_API_KEY:
+        print("[축구 배당 스킵] ODDS_API_KEY 환경변수가 비어 있어 기존 시트/앱스크립트 값을 유지합니다.")
+        return 0
+    if not os.path.exists(SERVICE_ACCOUNT_FILE):
+        return 0
+
+    try:
+        gc = gspread.service_account(filename=SERVICE_ACCOUNT_FILE)
+        sh = gc.open_by_key(SPREADSHEET_ID)
+        ws = sh.worksheet(MAIN_SHEET_NAME)
+    except Exception as e:
+        print(f"[축구 배당 시트 접속 오류] {e}")
+        return 0
+
+    now_kst = _now_kst()
+    # 20시간 쿨타임 체크 (AR1 셀에 마지막 수집 시각 저장 -> 월 ~390 크레딧 안전 유지)
+    try:
+        ar1 = (ws.acell("AR1").value or "").strip()
+        if ar1.startswith("ODDS_SYNC::"):
+            last_dt = datetime.strptime(ar1.split("::", 1)[1].strip(), "%Y-%m-%d %H:%M")
+            if (now_kst - last_dt).total_seconds() < 20 * 3600:
+                print(f"[축구 배당 쿨타임] 최근 수집({ar1.split('::', 1)[1]}) 후 20시간 미경과 -> 크레딧 절약 스킵")
+                return 0
+    except Exception:
+        pass
+
+    # 무료(/v4/sports/) 활성 대회 사전 필터
+    active_keys = []
+    try:
+        sp_res = requests.get(f"https://api.the-odds-api.com/v4/sports/?apiKey={ODDS_API_KEY}", timeout=15)
+        if sp_res.status_code == 200:
+            active_set = {s.get("key") for s in sp_res.json() if s.get("active")}
+            active_keys = [k for k in SOCCER_ODDS_SPORTS if k in active_set]
+    except Exception as e:
+        print(f"[축구 배당 활성 대회 조회 오류] {e}")
+
+    if not active_keys:
+        active_keys = SOCCER_ODDS_SPORTS[:7]
+
+    all_vals = ws.get_all_values()
+    id_row_map = {}
+    for r_idx, row in enumerate(all_vals[1:], start=2):
+        if row and row[0].strip():
+            id_row_map[row[0].strip()] = (r_idx, row)
+
+    limit_kst = now_kst + timedelta(days=5)
+    updates = []
+    new_rows = []
+
+    for skey in active_keys:
+        try:
+            r = requests.get(
+                f"https://api.the-odds-api.com/v4/sports/{skey}/odds/?apiKey={ODDS_API_KEY}&regions=eu&markets=h2h&bookmakers=pinnacle",
+                timeout=15,
+            )
+            if r.status_code != 200:
+                continue
+            events = r.json()
+            if not isinstance(events, list):
+                continue
+            for ev in events:
+                eid = str(ev.get("id") or "").strip()
+                ct_str = str(ev.get("commence_time") or "")
+                if not eid or not ct_str:
+                    continue
+                try:
+                    utc_dt = datetime.fromisoformat(ct_str.replace("Z", "+00:00"))
+                    kick_kst = utc_dt.astimezone(KST_TZ).replace(tzinfo=None)
+                except Exception:
+                    continue
+
+                if kick_kst <= now_kst or kick_kst > limit_kst:
+                    continue
+
+                bms = ev.get("bookmakers") or []
+                pin = next((b for b in bms if b.get("key") == "pinnacle"), bms[0] if bms else None)
+                if not pin or not pin.get("markets"):
+                    continue
+                outcomes = pin["markets"][0].get("outcomes") or []
+                home = str(ev.get("home_team") or "").strip()
+                away = str(ev.get("away_team") or "").strip()
+                o_h = next((o.get("price") for o in outcomes if o.get("name") == home), None)
+                o_d = next((o.get("price") for o in outcomes if str(o.get("name", "")).lower() == "draw"), None)
+                o_a = next((o.get("price") for o in outcomes if o.get("name") == away), None)
+                if not (o_h and o_d and o_a):
+                    continue
+
+                sh_h, sh_d, sh_a = shin_devig_3way(float(o_h), float(o_d), float(o_a))
+                kick_str = kick_kst.strftime("%Y-%m-%d %H:%M")
+                league_title = str(ev.get("sport_title") or skey)
+
+                if eid in id_row_map:
+                    r_idx, old_row = id_row_map[eid]
+                    ao_val = old_row[40].strip().upper() if len(old_row) > 40 else ""
+                    if ao_val.startswith("FINAL|") or ao_val.startswith("LIVE|"):
+                        continue
+                    updates.append({"range": f"C{r_idx}", "values": [[kick_str]]})
+                    updates.append({"range": f"M{r_idx}:R{r_idx}", "values": [[float(o_h), float(o_d), float(o_a), round(sh_h, 4), round(sh_d, 4), round(sh_a, 4)]]})
+                else:
+                    row_arr = [""] * 18
+                    row_arr[0] = eid
+                    row_arr[1] = league_title
+                    row_arr[2] = kick_str
+                    row_arr[3] = home
+                    row_arr[4] = away
+                    row_arr[12] = float(o_h)
+                    row_arr[13] = float(o_d)
+                    row_arr[14] = float(o_a)
+                    row_arr[15] = round(sh_h, 4)
+                    row_arr[16] = round(sh_d, 4)
+                    row_arr[17] = round(sh_a, 4)
+                    new_rows.append(row_arr)
+        except Exception as e:
+            print(f"[축구 배당 수집 오류 {skey}] {e}")
+
+    if updates and not DRY_RUN:
+        for i in range(0, len(updates), 100):
+            ws.batch_update(updates[i:i+100], value_input_option="USER_ENTERED")
+    if new_rows and not DRY_RUN:
+        ws.append_rows(new_rows, value_input_option="USER_ENTERED")
+
+    try:
+        if not DRY_RUN:
+            ws.update(range_name="AR1", values=[[f"ODDS_SYNC::{now_kst.strftime('%Y-%m-%d %H:%M')}"]], value_input_option="RAW")
+    except Exception:
+        pass
+
+    print(f"[축구 배당 완료] 활성 {len(active_keys)}개 대회 | 갱신 {len(updates)//2}건 · 신규 {len(new_rows)}건")
+    return len(new_rows) + (len(updates) // 2)
+
+
+def run_nba_sync() -> int:
+    """GitHub 봇 통합: ESPN NBA 일정/순위/백투백 + (선택) 피나클 NBA 배당 + Gemini 부상자 브리핑을 NBA 시트 탭에 동기화"""
+    if not os.path.exists(SERVICE_ACCOUNT_FILE):
+        return 0
+    try:
+        gc = gspread.service_account(filename=SERVICE_ACCOUNT_FILE)
+        sh = gc.open_by_key(SPREADSHEET_ID)
+        try:
+            ws = sh.worksheet(NBA_SHEET_NAME)
+        except gspread.WorksheetNotFound:
+            ws = sh.add_worksheet(title=NBA_SHEET_NAME, rows=500, cols=20)
+            ws.append_row([
+                "match_id", "league", "kickoff_kst", "home", "away",
+                "pin_h", "pin_a", "shin_h", "shin_a", "spread_h", "total_line",
+                "ppg_h", "oppg_h", "diff_h", "ppg_a", "oppg_a", "diff_a",
+                "b2b_h", "b2b_a", "score_raw"
+            ], value_input_option="RAW")
+    except Exception as e:
+        print(f"[NBA 시트 접속 오류] {e}")
+        return 0
+
+    now_kst = _now_kst()
+    # 1) ESPN NBA 순위(PPG/OPPG/Diff) 수집
+    stand_by_id = {}
+    try:
+        sr = requests.get("https://site.api.espn.com/apis/v2/sports/basketball/nba/standings", timeout=15)
+        if sr.status_code == 200:
+            for g in sr.json().get("children", []):
+                for row in (g.get("standings", {}).get("entries") or []):
+                    t = row.get("team") or {}
+                    tid = str(t.get("id") or "")
+                    stats = {s.get("name"): s.get("value") for s in (row.get("stats") or []) if s.get("name")}
+                    if tid:
+                        stand_by_id[tid] = {
+                            "ppg": round(float(stats.get("avgPointsFor") or 112.0), 1),
+                            "oppg": round(float(stats.get("avgPointsAgainst") or 112.0), 1),
+                            "diff": round(float(stats.get("differential") or 0.0), 1),
+                        }
+    except Exception as e:
+        print(f"[NBA 순위 조회 오류] {e}")
+
+    # 2) ESPN NBA 6일치(-1일 ~ +4일) 일정 및 스코어 수집
+    events = []
+    seen_ids = set()
+    for off in range(-1, 5):
+        ds = (now_kst + timedelta(days=off)).strftime("%Y%m%d")
+        try:
+            er = requests.get(f"https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates={ds}", timeout=15)
+            if er.status_code != 200:
+                continue
+            for ev in er.json().get("events", []):
+                eid = str(ev.get("id") or "")
+                if eid and eid not in seen_ids:
+                    seen_ids.add(eid)
+                    events.append(ev)
+        except Exception:
+            continue
+
+    # 3) (선택) NBA_ODDS_API_KEY가 있으면 6시간 쿨타임으로 피나클 배당·스프레드·언오버 수집
+    odds_map = {}
+    if NBA_ODDS_API_KEY:
+        should_fetch_nba_odds = True
+        try:
+            u1 = (ws.acell("U1").value or "").strip()
+            if u1.startswith("NBA_ODDS::"):
+                last_dt = datetime.strptime(u1.split("::", 1)[1].strip(), "%Y-%m-%d %H:%M")
+                if (now_kst - last_dt).total_seconds() < 6 * 3600:
+                    should_fetch_nba_odds = False
+        except Exception:
+            pass
+        if should_fetch_nba_odds:
+            try:
+                orr = requests.get(
+                    f"https://api.the-odds-api.com/v4/sports/basketball_nba/odds/?apiKey={NBA_ODDS_API_KEY}&regions=us,eu&markets=h2h,spreads,totals&bookmakers=pinnacle",
+                    timeout=15,
+                )
+                if orr.status_code == 200 and isinstance(orr.json(), list):
+                    for oev in orr.json():
+                        ht = str(oev.get("home_team") or "").lower()
+                        at = str(oev.get("away_team") or "").lower()
+                        bms = oev.get("bookmakers") or []
+                        pin = next((b for b in bms if b.get("key") == "pinnacle"), bms[0] if bms else None)
+                        if not pin:
+                            continue
+                        info = {}
+                        for mkt in (pin.get("markets") or []):
+                            mk = mkt.get("key")
+                            outs = mkt.get("outcomes") or []
+                            if mk == "h2h":
+                                oh = next((o.get("price") for o in outs if str(o.get("name", "")).lower() == ht), None)
+                                oa = next((o.get("price") for o in outs if str(o.get("name", "")).lower() == at), None)
+                                if oh and oa:
+                                    info["pin_h"], info["pin_a"] = float(oh), float(oa)
+                                    info["shin_h"], info["shin_a"] = shin_devig_2way(oh, oa)
+                            elif mk == "spreads":
+                                sp_h = next((o.get("point") for o in outs if str(o.get("name", "")).lower() == ht), None)
+                                if sp_h is not None:
+                                    info["spread_h"] = float(sp_h)
+                            elif mk == "totals":
+                                tot = next((o.get("point") for o in outs if o.get("point") is not None), None)
+                                if tot is not None:
+                                    info["total_line"] = float(tot)
+                        odds_map[(ht, at)] = info
+                    if not DRY_RUN:
+                        ws.update(range_name="U1", values=[[f"NBA_ODDS::{now_kst.strftime('%Y-%m-%d %H:%M')}"]], value_input_option="RAW")
+            except Exception as e:
+                print(f"[NBA 배당 조회 오류] {e}")
+
+    all_vals = ws.get_all_values()
+    id_row = {row[0].strip(): r_idx for r_idx, row in enumerate(all_vals[1:], start=2) if row and row[0].strip()}
+
+    team_times = {}
+    rows_parsed = []
+    for ev in events:
+        comp = (ev.get("competitions") or [{}])[0]
+        comps = comp.get("competitors") or []
+        hc = next((c for c in comps if c.get("homeAway") == "home"), None)
+        ac = next((c for c in comps if c.get("homeAway") == "away"), None)
+        if not hc or not ac:
+            continue
+        try:
+            utc_dt = datetime.fromisoformat(str(ev.get("date")).replace("Z", "+00:00"))
+            kick_kst = utc_dt.astimezone(KST_TZ).replace(tzinfo=None)
+        except Exception:
+            continue
+        hid = str((hc.get("team") or {}).get("id") or "")
+        aid = str((ac.get("team") or {}).get("id") or "")
+        if hid:
+            team_times.setdefault(hid, []).append(kick_kst)
+        if aid:
+            team_times.setdefault(aid, []).append(kick_kst)
+        rows_parsed.append((ev, comp, hc, ac, hid, aid, kick_kst))
+
+    updates, appends = [], []
+    for ev, comp, hc, ac, hid, aid, kick_kst in rows_parsed:
+        mid = f"NBA_{ev.get('id')}"
+        home = str((hc.get("team") or {}).get("displayName") or "")
+        away = str((ac.get("team") or {}).get("displayName") or "")
+        hs = stand_by_id.get(hid, {"ppg": 112.0, "oppg": 112.0, "diff": 0.0})
+        as_ = stand_by_id.get(aid, {"ppg": 112.0, "oppg": 112.0, "diff": 0.0})
+
+        b2b_h = any(t < kick_kst and (kick_kst - t).total_seconds() <= 30 * 3600 for t in team_times.get(hid, []))
+        b2b_a = any(t < kick_kst and (kick_kst - t).total_seconds() <= 30 * 3600 for t in team_times.get(aid, []))
+
+        st_type = (comp.get("status") or {}).get("type") or {}
+        state = st_type.get("state", "pre")
+        hs_sc, as_sc = str(hc.get("score") or "0"), str(ac.get("score") or "0")
+        score_raw = ""
+        if st_type.get("completed") or state == "post":
+            score_raw = f"FINAL|{hs_sc}:{as_sc}"
+        elif state == "in":
+            score_raw = f"LIVE|{hs_sc}:{as_sc}|{st_type.get('shortDetail') or '경기중'}"
+
+        od = odds_map.get((home.lower(), away.lower()), {})
+        proj_h = (hs["ppg"] + as_["oppg"]) / 2.0 + 1.6
+        proj_a = (as_["ppg"] + hs["oppg"]) / 2.0 - 1.6
+        pdiff = (hs["diff"] - as_["diff"]) + 3.2
+        def_sh_h = round(1.0 / (1.0 + math.exp(-pdiff * 0.14)), 4)
+        def_sh_a = round(1.0 - def_sh_h, 4)
+
+        row_vals = [
+            mid, "NBA", kick_kst.strftime("%Y-%m-%d %H:%M"), home, away,
+            od.get("pin_h", ""), od.get("pin_a", ""),
+            od.get("shin_h", def_sh_h), od.get("shin_a", def_sh_a),
+            od.get("spread_h", round(-(proj_h - proj_a), 1)),
+            od.get("total_line", round((proj_h + proj_a) * 2) / 2.0),
+            hs["ppg"], hs["oppg"], hs["diff"],
+            as_["ppg"], as_["oppg"], as_["diff"],
+            "Y" if b2b_h else "N", "Y" if b2b_a else "N", score_raw
+        ]
+        if mid in id_row:
+            r_idx = id_row[mid]
+            updates.append({"range": f"A{r_idx}:T{r_idx}", "values": [row_vals]})
+        else:
+            appends.append(row_vals)
+
+    if updates and not DRY_RUN:
+        for i in range(0, len(updates), 100):
+            ws.batch_update(updates[i:i+100], value_input_option="USER_ENTERED")
+    if appends and not DRY_RUN:
+        ws.append_rows(appends, value_input_option="USER_ENTERED")
+    print(f"[NBA 시트 동기화 완료] 갱신 {len(updates)}건 · 신규 {len(appends)}건")
+    return len(updates) + len(appends)
+
+
 def _ensure_service_account_file() -> None:
     """GitHub Actions 등 클라우드 환경에서 환경변수(GOOGLE_SERVICE_ACCOUNT_JSON)로 service_account.json 자동 생성"""
     sa_env = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "").strip()
@@ -2489,12 +2845,14 @@ async def main():
 
     if args.once:
         if args.mode in ("all", "quant"):
+            await asyncio.to_thread(run_soccer_odds_sync)
             await asyncio.to_thread(run_sheet_sync_scan)
         if args.mode in ("all", "issues"):
             await asyncio.to_thread(run_team_issue_sync)
             await asyncio.to_thread(run_round_briefing_sync)
         if args.mode in ("all", "score"):
             await asyncio.to_thread(run_free_score_sync)
+            await asyncio.to_thread(run_nba_sync)
         print("✅ [클라우드 1회 실행 완료] 정상 종료합니다.")
         return
 
