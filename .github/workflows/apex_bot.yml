@@ -1,8 +1,7 @@
 name: APEX-PROTO 24h Auto Collector
 
 on:
-  schedule:
-    - cron: '*/30 * * * *'
+
   workflow_dispatch:
 
 concurrency:
