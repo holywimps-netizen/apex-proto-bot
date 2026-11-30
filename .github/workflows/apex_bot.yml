@@ -37,4 +37,6 @@ jobs:
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+          NBA_ODDS_API_KEY: ${{ secrets.NBA_ODDS_API_KEY }}
         run: python apex_proto_v5_collector.py --once --mode all
