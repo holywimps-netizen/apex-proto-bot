@@ -2647,8 +2647,10 @@ def run_nba_sync() -> int:
         sh = gc.open_by_key(SPREADSHEET_ID)
         try:
             ws = sh.worksheet(NBA_SHEET_NAME)
+            if ws.col_count < 22:
+                ws.resize(rows=max(ws.row_count, 500), cols=22)
         except gspread.WorksheetNotFound:
-            ws = sh.add_worksheet(title=NBA_SHEET_NAME, rows=500, cols=20)
+            ws = sh.add_worksheet(title=NBA_SHEET_NAME, rows=500, cols=22)
             ws.append_row([
                 "match_id", "league", "kickoff_kst", "home", "away",
                 "pin_h", "pin_a", "shin_h", "shin_a", "spread_h", "total_line",
@@ -2747,7 +2749,7 @@ def run_nba_sync() -> int:
                 print(f"[NBA 배당 조회 오류] {e}")
 
     all_vals = ws.get_all_values()
-    id_row = {row[0].strip(): r_idx for r_idx, row in enumerate(all_vals[1:], start=2) if row and row[0].strip()}
+    id_row = {row[0].strip(): (r_idx, row) for r_idx, row in enumerate(all_vals[1:], start=2) if row and row[0].strip()}
 
     team_times = {}
     rows_parsed = []
@@ -2798,18 +2800,22 @@ def run_nba_sync() -> int:
         def_sh_h = round(1.0 / (1.0 + math.exp(-pdiff * 0.14)), 4)
         def_sh_a = round(1.0 - def_sh_h, 4)
 
+        old_r = id_row[mid][1] if mid in id_row else []
+        def _keep(idx, fallback):
+            return old_r[idx] if len(old_r) > idx and str(old_r[idx]).strip() != "" else fallback
+
         row_vals = [
             mid, "NBA", kick_kst.strftime("%Y-%m-%d %H:%M"), home, away,
-            od.get("pin_h", ""), od.get("pin_a", ""),
-            od.get("shin_h", def_sh_h), od.get("shin_a", def_sh_a),
-            od.get("spread_h", round(-(proj_h - proj_a), 1)),
-            od.get("total_line", round((proj_h + proj_a) * 2) / 2.0),
+            od.get("pin_h", _keep(5, "")), od.get("pin_a", _keep(6, "")),
+            od.get("shin_h", _keep(7, def_sh_h)), od.get("shin_a", _keep(8, def_sh_a)),
+            od.get("spread_h", _keep(9, round(-(proj_h - proj_a), 1))),
+            od.get("total_line", _keep(10, round((proj_h + proj_a) * 2) / 2.0)),
             hs["ppg"], hs["oppg"], hs["diff"],
             as_["ppg"], as_["oppg"], as_["diff"],
             "Y" if b2b_h else "N", "Y" if b2b_a else "N", score_raw
         ]
         if mid in id_row:
-            r_idx = id_row[mid]
+            r_idx = id_row[mid][0]
             updates.append({"range": f"A{r_idx}:T{r_idx}", "values": [row_vals]})
         else:
             appends.append(row_vals)
