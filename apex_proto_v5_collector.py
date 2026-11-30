@@ -406,8 +406,8 @@ def calculate_hybrid_lambda_mu(
     c_gk_on_home = max(0.88, min(1.12, 1.0 - (away_stats["gk_psxg_pm"] * GK_SHRINKAGE_KAPPA)))
     c_gk_on_away = max(0.88, min(1.12, 1.0 - (home_stats["gk_psxg_pm"] * GK_SHRINKAGE_KAPPA)))
 
-    c_fat_home_off, c_fat_home_def = (0.94, 1.04) if home_stats["rest_hours"] < 72.0 else (1.0, 1.0)
-    c_fat_away_off, c_fat_away_def = (0.92, 1.06) if away_stats["rest_hours"] < 72.0 else (1.0, 1.0)
+    c_fat_home_off, c_fat_home_def = (0.94, 1.04) if home_stats["rest_hours"] <= 72.0 else (1.0, 1.0)
+    c_fat_away_off, c_fat_away_def = (0.92, 1.06) if away_stats["rest_hours"] <= 72.0 else (1.0, 1.0)
 
     lambda_adj = lambda_base * c_tac_home * c_gk_on_home * c_fat_home_off * c_fat_away_def
     mu_adj = mu_base * c_tac_away * c_gk_on_away * c_fat_away_off * c_fat_home_def
@@ -1360,7 +1360,7 @@ def _fetch_google_news_team_issue(team_name: str, cache: Optional[Dict[str, str]
 
 def _team_rest_note(stats: Dict[str, Any]) -> str:
     rest_h = stats["rest_hours"]
-    if rest_h < 72:
+    if rest_h <= 72:
         return f"⚠️단기 휴식({rest_h:.0f}h·체력 변수)"
     return ""
 
@@ -2246,7 +2246,7 @@ def run_round_briefing_sync() -> bool:
             try:
                 rh = float(r[36]) if len(r) > 36 and r[36] else 168.0
                 ra = float(r[37]) if len(r) > 37 and r[37] else 168.0
-                if rh < 72 or ra < 72:
+                if rh <= 72 or ra <= 72:
                     is_short = True
             except Exception:
                 pass
@@ -2350,13 +2350,13 @@ def run_round_briefing_sync() -> bool:
         exact_tags.append(tag)
         sr_cnt = sum(1 for x in its if x["short_rest"])
         tail_note = " — 주말 리그 라운드 마지막 잔여 경기(연장선)" if is_tail else ""
-        bucket_lines.append(f"- {tag} 예정 {len(its)}경기 (72h 미만 단기휴식 {sr_cnt}경기){tail_note}")
+        bucket_lines.append(f"- {tag} 예정 {len(its)}경기 (72h 이하 단기휴식 {sr_cnt}경기){tail_note}")
     buckets_ctx_str = "\n".join(bucket_lines)
 
     if recent_amatch:
         fatigue_ctx = "최근 A매치 직후 구간이므로 국가대표 차출이 많은 구단의 이동 피로·부분 로테이션 변수가 남아 있음"
     elif short_rest_cnt >= 4:
-        fatigue_ctx = f"72시간 미만 단기 휴식 경기가 총 {short_rest_cnt}경기 포함되어 체력 회복과 로테이션 폭이 핵심 변수임"
+        fatigue_ctx = f"72시간 이하 단기 휴식 경기가 총 {short_rest_cnt}경기 포함되어 체력 회복과 로테이션 폭이 핵심 변수임"
     else:
         fatigue_ctx = "일정 간격이 비교적 안정적이어서 팀별 기본 전력·상성·부상 변수가 정직하게 반영되는 흐름임"
 
