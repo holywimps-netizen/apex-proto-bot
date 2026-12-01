@@ -315,8 +315,10 @@ def lookup_club_master(team_name: str, elo_dict: Dict[str, float]) -> Dict[str, 
         elo, ppda, tilt, psxg, rest = CLUB_QUANT_MASTER_DB[clean]
     else:
         matched = None
+        clean_words = f" {re.sub(r'[^a-z0-9]+', ' ', clean.lower()).strip()} "
         for k, v in CLUB_QUANT_MASTER_DB.items():
-            if k.lower() in clean.lower() or clean.lower() in k.lower():
+            k_words = re.sub(r'[^a-z0-9]+', ' ', k.lower()).strip()
+            if len(k_words) >= 4 and (f" {k_words} " in clean_words or clean_words in f" {k_words} "):
                 matched = v
                 break
         if matched:
