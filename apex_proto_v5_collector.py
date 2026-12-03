@@ -1466,6 +1466,12 @@ def _get_issue_stage(kdt: Optional[datetime], now: datetime) -> str:
     if hrs <= 24.0:
         return "24h"
     return "48h"
+
+
+_GROUNDING_DISABLED = False
+_EXHAUSTED_GEMINI_MODELS: set = set()
+
+
 def _extract_grounding_urls(candidate: Dict[str, Any]) -> List[Tuple[str, str]]:
     """groundingMetadata에서 실제 검색된 원문 (title, uri) 목록 추출"""
     meta = candidate.get("groundingMetadata") or {}
