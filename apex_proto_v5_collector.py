@@ -47,7 +47,7 @@ MAIN_SHEET_NAME = "Untitled"           # 메인 분석 시트 탭 이름
 MAPPING_SHEET_NAME = "팀명_매핑사전"     # 사이트별 팀명 표준화 탭 이름
 SERVICE_ACCOUNT_FILE = "service_account.json"  # 구글 클라우드 서비스 계정 JSON 키 경로
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()  # ★ Google AI Studio에서 발급받은 Gemini API 키를 여기에 입력하세요!
-GEMINI_MODEL_CHAIN = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-hydrogen"]
+GEMINI_MODEL_CHAIN = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen"]
 USE_GOOGLE_SEARCH_GROUNDING = True  # 유료 Tier 1 + 구글 검색 그라운딩 (미지원 키일 경우 무료 RSS AI 요약으로 자동 폴백)
 AI_ISSUE_CACHE_FILE = "team_issue_ai_cache.json"
 ODDS_API_KEY = os.environ.get("ODDS_API_KEY", "").strip()
@@ -1134,14 +1134,7 @@ def _extract_espn_event_issues(slug: str, event_id: str, home_team: str, away_te
                 elif _teams_match(away_team, [t_name]):
                     a_starters_en = starters[:11]
 
-        if h_starters_en or a_starters_en:
-            h_ko_lbl = _to_ko_search_name(home_team)
-            a_ko_lbl = _to_ko_search_name(away_team)
-            h_ko_names, a_ko_names = _translate_lineup_names_ko(h_ko_lbl, a_ko_lbl, h_starters_en, a_starters_en)
-            if h_ko_names:
-                h_items.append(f"📋 [{h_ko_lbl}] 선발확정: " + "·".join(h_ko_names))
-            if a_ko_names:
-                a_items.append(f"📋 [{a_ko_lbl}] 선발확정: " + "·".join(a_ko_names))
+        # 1시간 전 공식 선발 명단 수집·번역 비활성화 (한국 시간 새벽 킥오프 특성상 48h/24h/6h 부상·결장 브리핑에 집중)
     except Exception:
         pass
 
@@ -1464,12 +1457,14 @@ def _save_ai_issue_cache(cache_data: Dict[str, Any]) -> None:
 
 
 def _get_issue_stage(kdt: Optional[datetime], now: datetime) -> str:
-    """비용 최적화 핵심 2단계(48h 사전 / 6h 최종) — 품질은 유지하고 유료 그라운딩 호출을 절반으로 절감"""
+    """핵심 3단계(48h 사전 / 24h 기자회견·블로그용 / 6h 경기 당일 최종) — 정확도와 비용 절감 동시 확보"""
     if not kdt:
         return "48h"
     hrs = (kdt - now).total_seconds() / 3600.0
     if hrs <= 6.0:
         return "6h"
+    if hrs <= 24.0:
+        return "24h"
     return "48h"
 def _extract_grounding_urls(candidate: Dict[str, Any]) -> List[Tuple[str, str]]:
     """groundingMetadata에서 실제 검색된 원문 (title, uri) 목록 추출"""
