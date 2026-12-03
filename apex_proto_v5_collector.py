@@ -1194,9 +1194,9 @@ def _translate_lineup_names_ko(
                 endpoint,
                 json={
                     "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.0, "maxOutputTokens": 512, "responseMimeType": "application/json"},
+                    "generationConfig": {"temperature": 0.0, "maxOutputTokens": 2048, "responseMimeType": "application/json"},
                 },
-                timeout=15,
+                timeout=25,
             )
             if resp.status_code == 200:
                 cands = resp.json().get("candidates", [])
@@ -2176,17 +2176,30 @@ def run_team_issue_sync() -> int:
         h_ext = _clean_trailing_junk(h_ext)
         a_ext = _clean_trailing_junk(a_ext)
 
-        if prev_h and "선발확정:" in h_ext and "선발확정:" not in prev_h and not _has_non_lineup_issue(h_ext):
-            prev_h_clean = _clean_trailing_junk(re.sub(r"\s*/\s*⚠️단기 휴식\([^)]*\)", "", prev_h).strip())
-            if prev_h_clean and prev_h_clean not in h_ext:
-                h_ext = f"{h_ext} / {prev_h_clean}"
+        def _extract_non_lineup_parts(txt: str) -> str:
+            if not txt:
+                return ""
+            kept = []
+            for p in txt.split(" / "):
+                ps = _clean_trailing_junk(p.strip())
+                if not ps or "선발확정:" in ps or "단기 휴식(" in ps:
+                    continue
+                if _has_real_issue_text(ps) and ps not in kept:
+                    kept.append(ps)
+            return " / ".join(kept)
+
+        prev_h_non_lineup = _extract_non_lineup_parts(prev_h)
+        prev_a_non_lineup = _extract_non_lineup_parts(prev_a)
+
+        if prev_h_non_lineup and "선발확정:" in h_ext and not _has_non_lineup_issue(h_ext):
+            if prev_h_non_lineup not in h_ext:
+                h_ext = f"{h_ext} / {prev_h_non_lineup}"
         elif not _has_real_issue_text(h_ext) and prev_h:
             h_ext = prev_h
 
-        if prev_a and "선발확정:" in a_ext and "선발확정:" not in prev_a and not _has_non_lineup_issue(a_ext):
-            prev_a_clean = _clean_trailing_junk(re.sub(r"\s*/\s*⚠️단기 휴식\([^)]*\)", "", prev_a).strip())
-            if prev_a_clean and prev_a_clean not in a_ext:
-                a_ext = f"{a_ext} / {prev_a_clean}"
+        if prev_a_non_lineup and "선발확정:" in a_ext and not _has_non_lineup_issue(a_ext):
+            if prev_a_non_lineup not in a_ext:
+                a_ext = f"{a_ext} / {prev_a_non_lineup}"
         elif not _has_real_issue_text(a_ext) and prev_a:
             a_ext = prev_a
 
