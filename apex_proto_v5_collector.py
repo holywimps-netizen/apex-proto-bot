@@ -1464,32 +1464,13 @@ def _save_ai_issue_cache(cache_data: Dict[str, Any]) -> None:
 
 
 def _get_issue_stage(kdt: Optional[datetime], now: datetime) -> str:
-    """
-    경기 시작 잔여 시간 기준 4단계 자동 갱신 구간 반환:
-      - > 72h     : "wait" (AI 검색 안 함 -> '경기 시작 3일 전부터 실시간 반영됩니다.')
-      - 48h ~ 72h : "72h" (3일 전 1차 검색)
-      - 24h ~ 48h : "48h" (2일 전 2차 자동 갱신)
-      - 5h ~ 24h  : "24h" (1일 전 3차 자동 갱신)
-      - <= 5h     : "5h"  (당일 5시간 전 4차 최종 자동 갱신; 1시간 전 공식 선발은 ESPN 무료 자동 합류)
-    """
+    """비용 최적화 핵심 2단계(48h 사전 / 6h 최종) — 품질은 유지하고 유료 그라운딩 호출을 절반으로 절감"""
     if not kdt:
-        return "24h"
-    hrs = (kdt - now).total_seconds() / 3600.0
-    if hrs > 65.0:
-        return "wait"
-    if hrs <= 5.0:
-        return "5h"
-    if hrs <= 24.0:
-        return "24h"
-    if hrs <= 48.0:
         return "48h"
-    return "72h"
-
-
-_EXHAUSTED_GEMINI_MODELS = set()
-_GROUNDING_DISABLED = False
-
-
+    hrs = (kdt - now).total_seconds() / 3600.0
+    if hrs <= 6.0:
+        return "6h"
+    return "48h"
 def _extract_grounding_urls(candidate: Dict[str, Any]) -> List[Tuple[str, str]]:
     """groundingMetadata에서 실제 검색된 원문 (title, uri) 목록 추출"""
     meta = candidate.get("groundingMetadata") or {}
@@ -1942,7 +1923,21 @@ def run_team_issue_sync() -> int:
                 return True
         return False
 
+    # ★ 시트 AS1 셀 영구 단계 캐시 로드 (GitHub Actions 임시 디스크 초기화로 인한 30분 중복 과금 원천 차단!)
+    sheet_stage_map: Dict[str, str] = {}
+    sheet_stage_dirty = False
+    try:
+        if ws.col_count < 45:
+            ws.resize(rows=max(ws.row_count, 500), cols=45)
+        raw_as1 = (rows[0][44].strip() if (rows and len(rows[0]) > 44) else "")
+        if raw_as1.startswith("STAGE_CACHE::"):
+            sheet_stage_map = json.loads(raw_as1.split("::", 1)[1].strip())
+    except Exception:
+        sheet_stage_map = {}
+
     for idx, league, home_team, away_team, slug, curr_ap, kdt in upcoming_rows:
+        if _classify_round_competition(league) == "컵대회":
+            continue
         hrs_to_ko = (kdt - now).total_seconds() / 3600.0 if kdt else 24.0
         if kdt and hrs_to_ko > 65.0:
             wait_msg = "경기 시작 3일 전부터 실시간 반영됩니다."
@@ -1998,15 +1993,32 @@ def run_team_issue_sync() -> int:
         }
 
         if use_grounding_now:
-            # 이미 동일 단계(72h/48h/24h/5h)에서 그라운딩 완료된 경기는 캐시 재사용 (중복 과금 0원!)
-            has_stage_cache = (
+            # 1) 로컬 캐시 OR 시트 AS1 영구 캐시에 동일 단계(48h/6h) 기록이 있고 시트 AP열에 유효 브리핑이 있으면 즉시 재사용 (중복 과금 0원!)
+            has_local_cache = (
                 isinstance(cached_entry, dict)
                 and cached_entry.get("ver") == "v6_grounding"
                 and cached_entry.get("stage") == stage
             )
-            if has_stage_cache:
+            has_sheet_stage = (
+                _has_real_issue_text(curr_ap)
+                and (
+                    sheet_stage_map.get(cache_key) == stage
+                    or (stage == "48h" and cache_key not in sheet_stage_map)
+                )
+            )
+            if has_local_cache:
                 item_obj["ai_h"] = cached_entry.get("home", "")
                 item_obj["ai_a"] = cached_entry.get("away", "")
+                if sheet_stage_map.get(cache_key) != stage:
+                    sheet_stage_map[cache_key] = stage
+                    sheet_stage_dirty = True
+            elif has_sheet_stage:
+                prev_h_cached, prev_a_cached = _split_existing_ap(curr_ap)
+                item_obj["ai_h"] = prev_h_cached
+                item_obj["ai_a"] = prev_a_cached
+                if sheet_stage_map.get(cache_key) != stage:
+                    sheet_stage_map[cache_key] = stage
+                    sheet_stage_dirty = True
             elif hrs_to_ko > 0 and ("선발확정:" not in h_ext or "선발확정:" not in a_ext):
                 grounding_todo.append(item_obj)
         else:
@@ -2217,6 +2229,19 @@ def run_team_issue_sync() -> int:
 
     if ai_cache_dirty:
         _save_ai_issue_cache(ai_cache)
+        for it in active_items:
+            if it["cache_key"] in batch_results:
+                sheet_stage_map[it["cache_key"]] = it["stage"]
+                sheet_stage_dirty = True
+
+    if sheet_stage_dirty and not DRY_RUN:
+        try:
+            if len(sheet_stage_map) > 180:
+                keep_keys = list(sheet_stage_map.keys())[-150:]
+                sheet_stage_map = {k: sheet_stage_map[k] for k in keep_keys}
+            ws.update(range_name="AS1", values=[[f"STAGE_CACHE::{json.dumps(sheet_stage_map, ensure_ascii=False)}"]], value_input_option="RAW")
+        except Exception as e:
+            print(f"[단계 캐시 AS1 저장 경고] {e}")
 
     if batch_updates and not DRY_RUN:
         chunk_size = 60
@@ -2494,11 +2519,6 @@ SOCCER_ODDS_SPORTS = [
     "soccer_france_ligue_one",
     "soccer_uefa_champs_league",
     "soccer_uefa_europa_league",
-    "soccer_fa_cup",
-    "soccer_england_efl_cup",
-    "soccer_spain_copa_del_rey",
-    "soccer_germany_dfb_pokal",
-    "soccer_italy_coppa_italia",
     "soccer_uefa_nations_league",
     "soccer_fifa_world_cup_qualifiers_europe",
     "soccer_fifa_world_cup",
