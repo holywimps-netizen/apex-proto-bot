@@ -1401,7 +1401,7 @@ def _split_existing_ap(curr_ap: str) -> Tuple[str, str]:
     s = str(curr_ap or "").strip()
     if not s or "||" not in s:
         return "", ""
-    h_raw, a_raw = [re.sub(r"^(홈|원정)\s*:\s*", "", p).strip() for p in s.split("||", 1)]
+    h_raw, a_raw = [re.sub(r"^(?:(?:홈|원정)\s*:\s*)+", "", p).strip() for p in s.split("||", 1)]
     h_ok = h_raw if _has_real_issue_text(h_raw) else ""
     a_ok = a_raw if _has_real_issue_text(a_raw) else ""
     return h_ok, a_ok
@@ -1539,8 +1539,9 @@ def _ask_gemini_grounded_match_issue(item: Dict[str, Any]) -> Tuple[str, str, bo
         "     예시: 🏥 [맨체스터 시티] 로드리(무릎)·코바치치 결장 확정, 포든 훈련 복귀로 선발 유력\n"
         "     예시: 🔄 [풀럼] 안데르센 경고 누적 결장, 히메네스 컨디션 회복으로 최전방 선발 예상\n"
         "  4) 구체적으로 확인된 선수·감독 이슈가 없는 팀은 억지로 지어내지 말고 반드시 빈 문자열(\"\")로 비워둬.\n"
+        "  5) home_en, away_en에는 위 home, away와 동일한 내용을 간결한 영어 1줄('아이콘 [English Team Name] key facts', 40~110 chars)로 함께 작성해 (이슈가 없으면 빈 문자열).\n"
         "- 출력 형식: 다른 설명 없이 오직 아래 JSON 객체만 출력해.\n"
-        '{"home": "홈팀 1줄 요약 또는 빈 문자열", "away": "원정팀 1줄 요약 또는 빈 문자열"}'
+        '{"home": "홈팀 한국어 1줄 요약 또는 빈 문자열", "away": "원정팀 한국어 1줄 요약 또는 빈 문자열", "home_en": "Home team concise English 1-line summary or empty string", "away_en": "Away team concise English 1-line summary or empty string"}'
     )
 
     for model_id in GEMINI_MODEL_CHAIN:
@@ -1571,6 +1572,8 @@ def _ask_gemini_grounded_match_issue(item: Dict[str, Any]) -> Tuple[str, str, bo
                 parsed = json.loads(m_json.group(0))
                 h_s = str(parsed.get("home", "")).replace("|", "·").replace("\n", " ").strip()
                 a_s = str(parsed.get("away", "")).replace("|", "·").replace("\n", " ").strip()
+                h_en = str(parsed.get("home_en", "")).replace("|", "·").replace("\n", " ").strip()
+                a_en = str(parsed.get("away_en", "")).replace("|", "·").replace("\n", " ").strip()
 
                 def _clean_grounded_line(txt: str, target_en: str, target_ko: str, other_en: str, other_ko: str) -> str:
                     if not txt:
@@ -1594,6 +1597,14 @@ def _ask_gemini_grounded_match_issue(item: Dict[str, Any]) -> Tuple[str, str, bo
                 a_s = _clean_grounded_line(a_s, away_en, a_ko, home_en, h_ko)
                 if h_s and a_s and h_s == a_s:
                     a_s = ""
+                if h_s and h_en and "<<EN>>" not in h_s:
+                    h_en_c = re.sub(r'[\s"\',}]+$', '', h_en).strip()
+                    if h_en_c:
+                        h_s = f"{h_s} <<EN>> {h_en_c}"
+                if a_s and a_en and "<<EN>>" not in a_s:
+                    a_en_c = re.sub(r'[\s"\',}]+$', '', a_en).strip()
+                    if a_en_c:
+                        a_s = f"{a_s} <<EN>> {a_en_c}"
 
                 if h_s and "[URL:" not in h_s:
                     hu = _pick_team_grounding_url(g_urls, home_en, h_ko)
@@ -1634,6 +1645,12 @@ def _ask_gemini_grounded_match_issue(item: Dict[str, Any]) -> Tuple[str, str, bo
                                 parsed = json.loads(m_json.group(0))
                                 h_s = re.sub(r'[\s"\',}]+$', '', str(parsed.get("home", "")).replace("|", "·").replace("\n", " ").strip()).strip()
                                 a_s = re.sub(r'[\s"\',}]+$', '', str(parsed.get("away", "")).replace("|", "·").replace("\n", " ").strip()).strip()
+                                h_en_r = re.sub(r'[\s"\',}]+$', '', str(parsed.get("home_en", "")).replace("|", "·").replace("\n", " ").strip()).strip()
+                                a_en_r = re.sub(r'[\s"\',}]+$', '', str(parsed.get("away_en", "")).replace("|", "·").replace("\n", " ").strip()).strip()
+                                if h_s and h_en_r and "<<EN>>" not in h_s:
+                                    h_s = f"{h_s} <<EN>> {h_en_r}"
+                                if a_s and a_en_r and "<<EN>>" not in a_s:
+                                    a_s = f"{a_s} <<EN>> {a_en_r}"
                                 if h_s and "[URL:" not in h_s:
                                     hu = _pick_team_grounding_url(g_urls, home_en, h_ko)
                                     if hu:
