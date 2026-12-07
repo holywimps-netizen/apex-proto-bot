@@ -2770,7 +2770,17 @@ def run_nba_sync() -> int:
                     timeout=15,
                 )
                 if orr.status_code == 200 and isinstance(orr.json(), list):
+                    now_utc_ts = datetime.now(timezone.utc).timestamp()
                     for oev in orr.json():
+                        # 팁오프(경기 시작) 이후 인플레이 라이브 배당 유입 원천 차단
+                        ct_str = str(oev.get("commence_time") or "").strip()
+                        if ct_str:
+                            try:
+                                ct_ts = datetime.fromisoformat(ct_str.replace("Z", "+00:00")).timestamp()
+                                if ct_ts <= now_utc_ts:
+                                    continue
+                            except Exception:
+                                pass
                         ht = str(oev.get("home_team") or "").lower()
                         at = str(oev.get("away_team") or "").lower()
                         bms = oev.get("bookmakers") or []
@@ -2846,26 +2856,37 @@ def run_nba_sync() -> int:
         elif state == "in":
             score_raw = f"LIVE|{hs_sc}:{as_sc}|{st_type.get('shortDetail') or '경기중'}"
 
-        od = odds_map.get((home.lower(), away.lower()), {})
+        old_r = id_row[mid][1] if mid in id_row else []
+        def _keep(idx, fallback):
+            return old_r[idx] if len(old_r) > idx and str(old_r[idx]).strip() != "" else fallback
+
+        old_sc = str(_keep(19, "")).strip().upper()
+        is_started = (state != "pre") or (kick_kst <= now_kst) or old_sc.startswith("LIVE|") or old_sc.startswith("FINAL|")
+        # 경기 시작(팁오프) 이후에는 라이브 인플레이 배당을 절대 반영하지 않고 경기 전 승률·핸디·총점·지표 영구 고정
+        od = {} if is_started else odds_map.get((home.lower(), away.lower()), {})
         proj_h = (hs["ppg"] + as_["oppg"]) / 2.0 + 1.6
         proj_a = (as_["ppg"] + hs["oppg"]) / 2.0 - 1.6
         pdiff = (hs["diff"] - as_["diff"]) + 3.2
         def_sh_h = round(1.0 / (1.0 + math.exp(-pdiff * 0.14)), 4)
         def_sh_a = round(1.0 - def_sh_h, 4)
 
-        old_r = id_row[mid][1] if mid in id_row else []
-        def _keep(idx, fallback):
-            return old_r[idx] if len(old_r) > idx and str(old_r[idx]).strip() != "" else fallback
-
         row_vals = [
             mid, "NBA", kick_kst.strftime("%Y-%m-%d %H:%M"), home, away,
-            od.get("pin_h", _keep(5, "")), od.get("pin_a", _keep(6, "")),
-            od.get("shin_h", _keep(7, def_sh_h)), od.get("shin_a", _keep(8, def_sh_a)),
-            od.get("spread_h", _keep(9, round(-(proj_h - proj_a), 1))),
-            od.get("total_line", _keep(10, round((proj_h + proj_a) * 2) / 2.0)),
-            hs["ppg"], hs["oppg"], hs["diff"],
-            as_["ppg"], as_["oppg"], as_["diff"],
-            "Y" if b2b_h else "N", "Y" if b2b_a else "N", score_raw
+            _keep(5, "") if is_started else od.get("pin_h", _keep(5, "")),
+            _keep(6, "") if is_started else od.get("pin_a", _keep(6, "")),
+            _keep(7, def_sh_h) if is_started else od.get("shin_h", _keep(7, def_sh_h)),
+            _keep(8, def_sh_a) if is_started else od.get("shin_a", _keep(8, def_sh_a)),
+            _keep(9, round(-(proj_h - proj_a), 1)) if is_started else od.get("spread_h", _keep(9, round(-(proj_h - proj_a), 1))),
+            _keep(10, round((proj_h + proj_a) * 2) / 2.0) if is_started else od.get("total_line", _keep(10, round((proj_h + proj_a) * 2) / 2.0)),
+            _keep(11, hs["ppg"]) if is_started else hs["ppg"],
+            _keep(12, hs["oppg"]) if is_started else hs["oppg"],
+            _keep(13, hs["diff"]) if is_started else hs["diff"],
+            _keep(14, as_["ppg"]) if is_started else as_["ppg"],
+            _keep(15, as_["oppg"]) if is_started else as_["oppg"],
+            _keep(16, as_["diff"]) if is_started else as_["diff"],
+            _keep(17, "Y" if b2b_h else "N") if is_started else ("Y" if b2b_h else "N"),
+            _keep(18, "Y" if b2b_a else "N") if is_started else ("Y" if b2b_a else "N"),
+            score_raw
         ]
         if mid in id_row:
             r_idx = id_row[mid][0]
