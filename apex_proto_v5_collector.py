@@ -1381,7 +1381,7 @@ def _team_rest_note(stats: Dict[str, Any]) -> str:
 
 
 def _has_real_issue_text(txt: str) -> bool:
-    """실제 선수·감독·선발 브리핑 내용이 들어있는지 판별 (안내 문구만 있는 경우 False)"""
+    """실제 선수·감독·선발 브리핑 내용이 들어있는지 판별 (안내 문구·단독 단기휴식만 있는 경우 False)"""
     s = str(txt or "").strip()
     if not s:
         return False
@@ -1390,9 +1390,20 @@ def _has_real_issue_text(txt: str) -> bool:
     for p in parts:
         if not p:
             continue
-        if "실시간 반영됩니다" in p or "특이 결장" in p or "체력완충" in p or "FIFA" in p or "PPDA" in p:
-            continue
-        return True
+        for sp in p.split(" / "):
+            sp = sp.strip()
+            if not sp:
+                continue
+            if (
+                "실시간 반영됩니다" in sp
+                or "특이 결장" in sp
+                or "체력완충" in sp
+                or "단기 휴식(" in sp
+                or "FIFA" in sp
+                or "PPDA" in sp
+            ):
+                continue
+            return True
     return False
 
 
@@ -1421,7 +1432,7 @@ def _build_quant_tactical_issue(
     a_rest_note = _team_rest_note(a_stats)
     empty_fallback = (
         "경기 시작 2일 전부터 실시간 반영됩니다."
-        if (hours_to_ko is not None and hours_to_ko > 24.0)
+        if (hours_to_ko is not None and hours_to_ko > 48.0)
         else "공식 발표, 언론 보도 확인 시 실시간 반영됩니다."
     )
 
@@ -1521,8 +1532,8 @@ def _ask_gemini_grounded_match_issue(item: Dict[str, Any]) -> Tuple[str, str, bo
     date_str = item.get("date_str", "")
     stage = item.get("stage", "24h")
     stage_hint = (
-        "경기 시작 5시간 이내 최종 직전 점검 단계입니다. 최신 기자회견, 최종 부상자 명단, 유력 선발 라인업 변화를 집중 확인하세요."
-        if stage == "5h"
+        "경기 시작 6시간 이내 최종 직전 점검 단계입니다. 최신 기자회견, 최종 부상자 명단, 유력 선발 라인업 변화를 집중 확인하세요."
+        if stage in ("5h", "6h")
         else "최신 팀 뉴스, 감독 기자회견, 부상·징계 결장자, 복귀 선수, 예상 선발 핵심 변화를 확인하세요."
     )
 
