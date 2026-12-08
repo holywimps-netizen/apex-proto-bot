@@ -47,7 +47,7 @@ MAIN_SHEET_NAME = "Untitled"           # 메인 분석 시트 탭 이름
 MAPPING_SHEET_NAME = "팀명_매핑사전"     # 사이트별 팀명 표준화 탭 이름
 SERVICE_ACCOUNT_FILE = "service_account.json"  # 구글 클라우드 서비스 계정 JSON 키 경로
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()  # ★ Google AI Studio에서 발급받은 Gemini API 키를 여기에 입력하세요!
-GEMINI_MODEL_CHAIN = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen"]
+GEMINI_MODEL_CHAIN = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
 USE_GOOGLE_SEARCH_GROUNDING = True  # 유료 Tier 1 + 구글 검색 그라운딩 (미지원 키일 경우 무료 RSS AI 요약으로 자동 폴백)
 AI_ISSUE_CACHE_FILE = "team_issue_ai_cache.json"
 ODDS_API_KEY = os.environ.get("ODDS_API_KEY", "").strip()
@@ -1407,6 +1407,9 @@ def _has_real_issue_text(txt: str) -> bool:
                 or "단기 휴식(" in sp
                 or "FIFA" in sp
                 or "PPDA" in sp
+                or "All Football" in sp
+                or "경기 결과 (" in sp
+                or any(raw_tag in sp for raw_tag in ("[부상/결장]", "[선발]", "[감독]", "[징계]", "[복귀]", "[이슈]"))
             ):
                 continue
             return True
@@ -1489,6 +1492,7 @@ def _get_issue_stage(kdt: Optional[datetime], now: datetime) -> str:
 
 _GROUNDING_DISABLED = False
 _EXHAUSTED_GEMINI_MODELS: set = set()
+_EXHAUSTED_BATCH_MODELS: set = set()
 
 
 def _extract_grounding_urls(candidate: Dict[str, Any]) -> List[Tuple[str, str]]:
@@ -1551,14 +1555,15 @@ def _ask_gemini_grounded_match_issue(item: Dict[str, Any]) -> Tuple[str, str, bo
         "  1) 핵심 주전 확정 결장·부상·징계 (반드시 구체적인 선수 한글명과 부상 부위/징계 사유 명시)\n"
         "  2) 주전 선수 부상 복귀·출전 불투명(의심) 여부 및 예상 선발 핵심 변화\n"
         "  3) 감독 기자회견 핵심 변수(로테이션 예고, 전술 변화 등)\n"
-        "- 절대 금지 규칙:\n"
-        "  1) '예상 라인업 및 부상 최신', '팀 뉴스 확인' 같은 껍데기 기사 제목만 적지 마. 반드시 본문 속 실제 선수 이름과 상태를 적어.\n"
-        "  2) 제3의 팀(다른 경기·다음 주 챔스 상대팀 등) 소식, 이적 루머, 배당/승부 예측, 과거 경기 리뷰는 100% 버려.\n"
-        "  3) 반드시 '아이콘 [팀 한글명] 핵심 내용' 형식으로 작성해 (팀당 40~110자).\n"
-        "     예시: 🏥 [맨체스터 시티] 로드리(무릎)·코바치치 결장 확정, 포든 훈련 복귀로 선발 유력\n"
-        "     예시: 🔄 [풀럼] 안데르센 경고 누적 결장, 히메네스 컨디션 회복으로 최전방 선발 예상\n"
-        "  4) 구체적으로 확인된 선수·감독 이슈가 없는 팀은 억지로 지어내지 말고 반드시 빈 문자열(\"\")로 비워둬.\n"
-        "  5) home_en, away_en에는 위 home, away와 동일한 내용을 간결한 영어 1줄('아이콘 [English Team Name] key facts', 40~110 chars)로 함께 작성해 (이슈가 없으면 빈 문자열).\n"
+        "- 절대 금지 및 고품질 요약 규칙:\n"
+        "  1) 독자가 원문 기사를 클릭하지 않고도 핵심 내용을 완전히 파악할 수 있게 써. 기사 제목만 옮기거나 '라인업·통계·실시간 중계' 같은 껍데기 문구는 절대 금지.\n"
+        "  2) 반드시 기사 본문 속 구체적인 선수 이름·부상 부위/징계 사유·결장/복귀/출전불투명 여부·대체 선발이나 전술 변화까지 빠짐없이 정리해.\n"
+        "  3) 제3의 팀(다른 경기·과거 리그 경기 결과 리뷰 등) 소식, 이적 루머, 배당/승부 예측은 100% 버려.\n"
+        "  4) 반드시 '아이콘 [팀 한글명] 핵심 내용' 형식으로 작성해 (팀당 65~150자, 문장이 자연스럽게 완결되도록).\n"
+        "     예시: 🏥 [맨체스터 시티] 로드리(무릎 십자인대)·코바치치(종아리) 결장 확정으로 중원 공백이 크며, 포든은 팀 훈련 복귀로 선발 출전이 유력함\n"
+        "     예시: 🔄 [풀럼] 안데르센 경고 누적 결장 대신 바시 선발 예상, 히메네스는 컨디션 회복으로 최전방 복귀 전망\n"
+        "  5) 구체적으로 확인된 선수·감독 이슈가 없는 팀은 억지로 지어내지 말고 반드시 빈 문자열(\"\")로 비워둬.\n"
+        "  6) home_en, away_en에는 위 home, away와 동일한 핵심 사실을 원문 없이도 이해되도록 자연스러운 영어 1~2문장('아이콘 [English Team Name] self-contained summary', 70~165 chars)으로 반드시 함께 작성해 (이슈가 없으면 빈 문자열).\n"
         "- 출력 형식: 다른 설명 없이 오직 아래 JSON 객체만 출력해.\n"
         '{"home": "홈팀 한국어 1줄 요약 또는 빈 문자열", "away": "원정팀 한국어 1줄 요약 또는 빈 문자열", "home_en": "Home team concise English 1-line summary or empty string", "away_en": "Away team concise English 1-line summary or empty string"}'
     )
@@ -1567,7 +1572,7 @@ def _ask_gemini_grounded_match_issue(item: Dict[str, Any]) -> Tuple[str, str, bo
         if model_id in _EXHAUSTED_GEMINI_MODELS:
             continue
         endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
-        gen_cfg = {"temperature": 0.1, "maxOutputTokens": 1536}
+        gen_cfg = {"temperature": 0.1, "maxOutputTokens": 2048}
         if "gemini-4" in model_id or "3.8" in model_id:
             gen_cfg["thinkingConfig"] = {"thinkingLevel": "low"}
         payload = {
@@ -1718,7 +1723,7 @@ def _ask_gemini_batch_issues(batch_items: List[Dict[str, Any]]) -> Dict[str, Tup
         )
 
     prompt_batch = (
-        "아래 축구 경기들의 최신 뉴스 후보(제목+본문요약)에서 실제 이번 경기의 부상·결장·징계·복귀·감독·예상 선발 이슈만 골라 한국어 1줄(30~75자)로 요약해줘.\n"
+        "아래 축구 경기들의 최신 뉴스 후보(제목+본문요약)에서 실제 이번 경기의 부상·결장·징계·복귀·감독·예상 선발 이슈만 골라, 독자가 원문을 클릭하지 않고도 핵심을 알 수 있게 한국어 1줄(60~140자)과 영어 1줄(65~155자)로 완결 요약해줘.\n"
         "- 필수 규칙:\n"
         "  1) 반드시 '아이콘 [실제 소속팀 한글명] 핵심 내용' 형식으로 작성해. (예: 🏥 [바이에른 뮌헨] 김민재 햄스트링 부상 결장 / 👔 [바이에른 뮌헨] 콤파니 감독 한 달 만에 복귀)\n"
         "  2) 반드시 해당 경기의 두 팀(홈팀 또는 원정팀) 소속 선수·감독의 이슈만 채택해. 제3의 팀(예: 다음 주 챔스 상대인 나폴리 등) 선수·감독 소식이나 다른 대회 경기 뉴스는 무조건 버려! 대괄호 [팀명]에는 오직 이 경기의 홈팀 또는 원정팀 이름만 들어가야 해.\n"
@@ -1731,7 +1736,7 @@ def _ask_gemini_batch_issues(batch_items: List[Dict[str, Any]]) -> Dict[str, Tup
     )
 
     for model_id in GEMINI_MODEL_CHAIN:
-        if model_id in _EXHAUSTED_GEMINI_MODELS:
+        if model_id in _EXHAUSTED_BATCH_MODELS:
             continue
         endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
         gen_configs = (
@@ -1802,11 +1807,11 @@ def _ask_gemini_batch_issues(batch_items: List[Dict[str, Any]]) -> Dict[str, Tup
                             return out
                     break
                 elif resp.status_code == 429:
-                    print(f"  ⏭️ [{model_id}] 오늘 무료 한도 소진 -> 다음 무료 모델로 즉시 전환!")
-                    _EXHAUSTED_GEMINI_MODELS.add(model_id)
+                    print(f"  ⏭️ [{model_id}] 배치 요약 429 한도 -> 다음 모델로 즉시 전환!")
+                    _EXHAUSTED_BATCH_MODELS.add(model_id)
                     break
                 elif resp.status_code == 404:
-                    _EXHAUSTED_GEMINI_MODELS.add(model_id)
+                    _EXHAUSTED_BATCH_MODELS.add(model_id)
                     break
                 elif resp.status_code != 400:
                     print(f"  ⚠️ [{model_id} 응답 {resp.status_code}] 다음 모델 시도")
@@ -2102,9 +2107,9 @@ def run_team_issue_sync() -> int:
             rest_todo = grounding_todo[1:]
             if rest_todo:
                 def _paced_grounding(it_arg):
-                    time.sleep(0.25)
+                    time.sleep(0.8)
                     return _ask_gemini_grounded_match_issue(it_arg)
-                with ThreadPoolExecutor(max_workers=4) as pool:
+                with ThreadPoolExecutor(max_workers=2) as pool:
                     fut_map = {pool.submit(_paced_grounding, it): it for it in rest_todo}
                     for fut, it in fut_map.items():
                         try:
@@ -2218,15 +2223,16 @@ def run_team_issue_sync() -> int:
         if ai_a and "결장/부상:" not in a_ext:
             a_ext = f"{a_ext} / {ai_a}" if a_ext else ai_a
 
-        # 그라운딩·배치 요약에서도 비어 있는 개별 팀은 무료 구글뉴스 RSS 헤드라인으로 마지막 보충
-        if "결장/부상:" not in h_ext and not ai_h:
-            h_news = _fetch_google_news_team_issue(item["home"], news_cache)
-            if h_news:
-                h_ext = f"{h_ext} / {h_news}" if h_ext else h_news
-        if "결장/부상:" not in a_ext and not ai_a:
-            a_news = _fetch_google_news_team_issue(item["away"], news_cache)
-            if a_news:
-                a_ext = f"{a_ext} / {a_news}" if a_ext else a_news
+        # AI 키가 아예 없는 비상 환경에서만 단순 RSS 제목 폴백 허용 (제목 복붙·영문 누락·무관한 기사 유입 차단)
+        if not GEMINI_API_KEY.strip():
+            if "결장/부상:" not in h_ext and not ai_h:
+                h_news = _fetch_google_news_team_issue(item["home"], news_cache)
+                if h_news:
+                    h_ext = f"{h_ext} / {h_news}" if h_ext else h_news
+            if "결장/부상:" not in a_ext and not ai_a:
+                a_news = _fetch_google_news_team_issue(item["away"], news_cache)
+                if a_news:
+                    a_ext = f"{a_ext} / {a_news}" if a_ext else a_news
 
         h_stats = lookup_club_master(item["home"], elo_dict)
         a_stats = lookup_club_master(item["away"], elo_dict)
