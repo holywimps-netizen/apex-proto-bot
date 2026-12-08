@@ -1386,7 +1386,7 @@ def _has_real_issue_text(txt: str) -> bool:
     if not s:
         return False
     # 홈:/원정: 접두어 제거 후 검사
-    parts = [re.sub(r"^(홈|원정)\s*:\s*", "", p).strip() for p in s.split("||")]
+    parts = [re.sub(r"^\s*(?:(?:홈|원정)\s*:\s*)+", "", p.strip()).strip() for p in s.split("||")]
     for p in parts:
         if not p:
             continue
@@ -1401,7 +1401,7 @@ def _split_existing_ap(curr_ap: str) -> Tuple[str, str]:
     s = str(curr_ap or "").strip()
     if not s or "||" not in s:
         return "", ""
-    h_raw, a_raw = [re.sub(r"^(?:(?:홈|원정)\s*:\s*)+", "", p).strip() for p in s.split("||", 1)]
+    h_raw, a_raw = [re.sub(r"^\s*(?:(?:홈|원정)\s*:\s*)+", "", p.strip()).strip() for p in s.split("||", 1)]
     h_ok = h_raw if _has_real_issue_text(h_raw) else ""
     a_ok = a_raw if _has_real_issue_text(a_raw) else ""
     return h_ok, a_ok
@@ -1420,7 +1420,7 @@ def _build_quant_tactical_issue(
     h_rest_note = _team_rest_note(h_stats)
     a_rest_note = _team_rest_note(a_stats)
     empty_fallback = (
-        "경기 시작 3일 전부터 실시간 반영됩니다."
+        "경기 시작 2일 전부터 실시간 반영됩니다."
         if (hours_to_ko is not None and hours_to_ko > 24.0)
         else "공식 발표, 언론 보도 확인 시 실시간 반영됩니다."
     )
@@ -1435,6 +1435,8 @@ def _build_quant_tactical_issue(
     elif a_rest_note and "단기 휴식" not in a_ext:
         a_ext = f"{a_ext} / {a_rest_note}"
 
+    h_ext = re.sub(r"^\s*(?:(?:홈|원정)\s*:\s*)+", "", str(h_ext or "").strip()).strip()
+    a_ext = re.sub(r"^\s*(?:(?:홈|원정)\s*:\s*)+", "", str(a_ext or "").strip()).strip()
     return f"홈: {h_ext} || 원정: {a_ext}"
 
 
@@ -1958,7 +1960,7 @@ def run_team_issue_sync() -> int:
             continue
         hrs_to_ko = (kdt - now).total_seconds() / 3600.0 if kdt else 24.0
         if kdt and hrs_to_ko > 65.0:
-            wait_msg = "경기 시작 3일 전부터 실시간 반영됩니다."
+            wait_msg = "경기 시작 2일 전부터 실시간 반영됩니다."
             if curr_ap != wait_msg:
                 batch_updates.append({"range": f"AP{idx}", "values": [[wait_msg]]})
                 updated_issues += 1
