@@ -2448,7 +2448,7 @@ def run_round_briefing_sync() -> bool:
     last_dt = upcoming[-1]["kdt"]
     period_disp = " · ".join([f"{sl} {_fmt_range(its)}" for _, sl, its, _ in labeled_buckets])
     cat_sig = "+".join([f"{fl}:{len(its)}" for fl, _, its, _ in labeled_buckets])
-    period_key = f"{first_dt.strftime('%Y-%m-%d')}~{last_dt.strftime('%Y-%m-%d')}|{cat_sig}#v9"
+    period_key = f"{first_dt.strftime('%Y-%m-%d')}~{last_dt.strftime('%Y-%m-%d')}|{cat_sig}#v10"
     today_str = now.strftime("%Y-%m-%d")
 
     # 이미 같은 일정·대회 구간(v6)으로 최근 1일 이내 생성된 총평이 AQ1에 있으면 API 호출 스킵
@@ -2490,7 +2490,9 @@ def run_round_briefing_sync() -> bool:
 
     headline = ""
     bullets = []
-    briefing_models = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    headline_en = ""
+    bullets_en = []
+    briefing_models = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
 
     if GEMINI_API_KEY:
         if len(labeled_buckets) >= 2:
@@ -2516,8 +2518,9 @@ def run_round_briefing_sync() -> bool:
             f"2) 챔피언스리그는 2024/25 시즌부터 개편된 '리그 페이즈(36개 팀 단일 순위)' 방식이므로 절대 '조별리그'라고 쓰지 마세요.\n"
             f"3) 특정 구단명이나 특정 경기 이름은 언급하지 말고 대회·라운드 전체에 통용되는 전략적 흐름만 쓰세요.\n"
             f"4) '베팅', '배당 수익', '도박' 표현 금지. 새벽 직전 '선발 라인업 확인' 같은 뻔한 권고 금지.\n"
-            f"5) 각 포인트는 75자 이내로 구체적이고 읽기 쉽게 작성하고, 쉼표(,)·줄바꿈·마크다운 없이 아래 JSON 1개만 출력하세요.\n"
-            f'   {{"headline": "32자 이내 핵심 1줄 제목", "bullets": ["포인트1", "포인트2"]}}'
+            f"5) 각 포인트는 75자 이내로 구체적이고 읽기 쉽게 작성하고, 동일한 내용의 자연스러운 영문 버전(headline_en, bullets_en; 태그는 [UCL · ...] / [Europa · ...] / [League · ...] 형태)도 함께 작성하세요.\n"
+            f"6) 쉼표(,)·줄바꿈·마크다운 없이 아래 JSON 1개만 출력하세요.\n"
+            f'   {{"headline": "32자 이내 한글 제목", "bullets": ["한글 포인트1", "한글 포인트2"], "headline_en": "Concise English headline", "bullets_en": ["English bullet 1", "English bullet 2"]}}'
         )
         for model_name in briefing_models:
             try:
@@ -2545,12 +2548,33 @@ def run_round_briefing_sync() -> bool:
                             str(x).replace(",", "·").replace("::", " ").replace("||", " ").replace("베팅", "판단").replace("조별리그", "리그 페이즈").strip()
                             for x in raw_b if str(x).strip()
                         ][:4]
+                        headline_en = str(obj.get("headline_en") or "").replace(",", "·").replace("::", " ").replace("||", " ").replace("<<EN>>", " ").strip()
+                        raw_b_en = obj.get("bullets_en") or []
+                        bullets_en = [
+                            str(x).replace(",", "·").replace("::", " ").replace("||", " ").replace("<<EN>>", " ").strip()
+                            for x in raw_b_en if str(x).strip()
+                        ][:4]
                         if headline and len(bullets) >= 1:
                             print(f"[라운드 총평] {model_name} 생성 성공 ({cat_sig})")
                             break
             except Exception as e:
                 print(f"[라운드 총평] {model_name} 실패: {e}")
                 continue
+
+    def _to_en_range(r_ko: str) -> str:
+        return (
+            r_ko.replace("(월)", "(Mon)").replace("(화)", "(Tue)").replace("(수)", "(Wed)")
+                .replace("(목)", "(Thu)").replace("(금)", "(Fri)").replace("(토)", "(Sat)").replace("(일)", "(Sun)")
+        )
+
+    _en_cat_map = {
+        "챔피언스리그": "UCL",
+        "유럽대항전": "Europa",
+        "A매치": "Int'l",
+        "컵대회": "Cup",
+        "5대 리그": "Top 5 Leagues",
+        "정규 리그": "League",
+    }
 
     if not headline:
         cat_names = " · ".join([fl for fl, _, _, _ in labeled_buckets])
@@ -2560,6 +2584,8 @@ def run_round_briefing_sync() -> bool:
             r_str = _fmt_range(its)
             if fl == "챔피언스리그":
                 bullets.append(f"[{fl} · {r_str}] 리그 페이즈 중후반 순위 경쟁이 치열해지며 원정 피로와 스쿼드 로테이션 폭이 핵심 변수입니다.")
+            elif fl == "유럽대항전":
+                bullets.append(f"[{fl} · {r_str}] 주중 유럽대항전 원정 일정에 따른 체력 분배와 홈·원정 전력 격차가 핵심 변수입니다.")
             elif fl == "A매치":
                 bullets.append(f"[{fl} · {r_str}] 국가대표 소집 일정은 짧은 조직력 훈련과 장거리 이동 변수가 크게 작용합니다.")
             elif fl == "컵대회":
@@ -2569,7 +2595,29 @@ def run_round_briefing_sync() -> bool:
             else:
                 bullets.append(f"[{fl} · {r_str}] 정규 리그 라운드는 체력 회복 상태와 최근 5경기 흐름·홈 원정 밸런스가 결과를 가릅니다.")
 
-    aq1_val = f"ROUND_BRIEF::{period_key}::{today_str}::{period_disp}::{headline}||" + "||".join(bullets)
+    if not headline_en or not bullets_en:
+        en_cat_names = " · ".join([_en_cat_map.get(fl, fl) for fl, _, _, _ in labeled_buckets])
+        headline_en = f"{en_cat_names} · Key Fatigue & Motivation Edges to Watch"
+        bullets_en = []
+        for fl, _, its, is_tail in labeled_buckets:
+            r_en = _to_en_range(_fmt_range(its))
+            fl_en = _en_cat_map.get(fl, fl)
+            if fl == "챔피언스리그":
+                bullets_en.append(f"[{fl_en} · {r_en}] Tightening League Phase standings make away fatigue and squad rotation decisive factors.")
+            elif fl == "유럽대항전":
+                bullets_en.append(f"[{fl_en} · {r_en}] Midweek European travel fatigue and home-away strength gaps drive key matchup edges.")
+            elif fl == "A매치":
+                bullets_en.append(f"[{fl_en} · {r_en}] Short national-team prep windows and long-haul travel fatigue heavily shape outcomes.")
+            elif fl == "컵대회":
+                bullets_en.append(f"[{fl_en} · {r_en}] Knockout rotation depth and underdog home intensity create elevated upset potential.")
+            elif is_tail:
+                bullets_en.append(f"[{fl_en} · {r_en}] Closing weekend fixtures tend to reflect table motivation and home advantage cleanly.")
+            else:
+                bullets_en.append(f"[{fl_en} · {r_en}] Rest recovery, last-5 momentum, and home-away balance are the primary league separators.")
+
+    ko_payload = f"{headline}||" + "||".join(bullets)
+    en_payload = f"{headline_en}||" + "||".join(bullets_en)
+    aq1_val = f"ROUND_BRIEF::{period_key}::{today_str}::{period_disp}::{ko_payload}<<EN>>{en_payload}"
     try:
         ws.update(range_name="AQ1", values=[[aq1_val]], value_input_option="RAW")
         print(f"[라운드 총평 완료] AQ1 업데이트 ({period_disp} | {cat_sig}) -> {headline}")
