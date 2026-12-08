@@ -1354,6 +1354,12 @@ def _fetch_google_news_team_issue(team_name: str, cache: Optional[Dict[str, str]
                         continue
                     summarized = _summarize_news_headline(raw_t)
                     if summarized:
+                        if hl == "en" and "<<EN>>" not in summarized:
+                            en_clean = re.sub(r"\s+", " ", raw_t.replace("|", "·").replace("\n", " ")).strip(" ·-:'\"‘’“”")
+                            icon_m = re.match(r"^([^\s\[]+)", summarized)
+                            en_icon = icon_m.group(1) if icon_m else "📰"
+                            if en_clean:
+                                summarized = f"{summarized} <<EN>> {en_icon} [{key}] {en_clean}"
                         link_el = item.find("link")
                         link_url = (link_el.text or "").strip() if link_el is not None else ""
                         if link_url.startswith("http"):
@@ -1603,7 +1609,8 @@ def _ask_gemini_grounded_match_issue(item: Dict[str, Any]) -> Tuple[str, str, bo
                         if tag_team in ("부상/결장", "징계", "복귀", "감독", "선발", "이슈"):
                             txt = re.sub(r"\[[^\]]+\]", f"[{target_ko}]", txt, count=1)
                         elif not (_title_matches_team(tag_team, target_en, target_ko) or _title_matches_team(tag_team, other_en, other_ko)):
-                            return ""
+                            # 약칭·표기 차이(예: [아스날]/[맨유]/[PSG])로 정상 브리핑이 통째로 삭제되는 현상 방지
+                            txt = re.sub(r"\[[^\]]+\]", f"[{target_ko}]", txt, count=1)
                     return txt
 
                 h_s = _clean_grounded_line(h_s, home_en, h_ko, away_en, a_ko)
@@ -1715,10 +1722,11 @@ def _ask_gemini_batch_issues(batch_items: List[Dict[str, Any]]) -> Dict[str, Tup
         "- 필수 규칙:\n"
         "  1) 반드시 '아이콘 [실제 소속팀 한글명] 핵심 내용' 형식으로 작성해. (예: 🏥 [바이에른 뮌헨] 김민재 햄스트링 부상 결장 / 👔 [바이에른 뮌헨] 콤파니 감독 한 달 만에 복귀)\n"
         "  2) 반드시 해당 경기의 두 팀(홈팀 또는 원정팀) 소속 선수·감독의 이슈만 채택해. 제3의 팀(예: 다음 주 챔스 상대인 나폴리 등) 선수·감독 소식이나 다른 대회 경기 뉴스는 무조건 버려! 대괄호 [팀명]에는 오직 이 경기의 홈팀 또는 원정팀 이름만 들어가야 해.\n"
-        "  3) 이적 루머, 배당 예측, 무관한 기사는 버리고, 확인된 이슈가 없으면 '공식 발표·언론 보도 확인 시 실시간 반영됩니다.'로 적어.\n"
-        "  4) 두 이슈가 같은 내용이면 중복 작성하지 말고 한쪽은 '공식 발표·언론 보도 확인 시 실시간 반영됩니다.'로 비워둬.\n"
-        "  5) 반드시 아래 JSON 객체 형식으로만 답해 (키는 입력된 KEY 그대로 사용):\n"
-        '  {"KEY값": {"home": "이슈1 요약", "away": "이슈2 요약"}, ...}\n\n'
+        "  3) 이적 루머, 배당 예측, 무관한 기사는 버리고, 확인된 이슈가 없으면 빈 문자열(\"\")로 비워둬.\n"
+        "  4) 두 이슈가 같은 내용이면 중복 작성하지 말고 한쪽은 빈 문자열(\"\")로 비워둬.\n"
+        "  5) home_en, away_en에는 위 home, away와 동일한 내용을 간결한 영어 1줄('아이콘 [English Team Name] key facts', 35~100 chars)로 함께 작성해 (이슈가 없으면 빈 문자열).\n"
+        "  6) 반드시 아래 JSON 객체 형식으로만 답해 (키는 입력된 KEY 그대로 사용):\n"
+        '  {"KEY값": {"home": "홈 한국어 1줄 또는 빈 문자열", "away": "원정 한국어 1줄 또는 빈 문자열", "home_en": "Home English 1-line or empty", "away_en": "Away English 1-line or empty"}, ...}\n\n'
         + "\n".join(match_blocks)
     )
 
@@ -1753,32 +1761,40 @@ def _ask_gemini_batch_issues(batch_items: List[Dict[str, Any]]) -> Dict[str, Tup
                             if isinstance(val, dict):
                                 h_s = str(val.get("home", "")).replace("|", "·").replace(",", "·").replace("\n", " ").strip()
                                 a_s = str(val.get("away", "")).replace("|", "·").replace(",", "·").replace("\n", " ").strip()
+                                h_en = str(val.get("home_en", "")).replace("|", "·").replace("\n", " ").strip()
+                                a_en = str(val.get("away_en", "")).replace("|", "·").replace("\n", " ").strip()
                                 h_ko_n = _to_ko_search_name(it["home"])
                                 a_ko_n = _to_ko_search_name(it["away"])
-                                def _is_valid_match_team_summary(txt: str) -> bool:
-                                    if not txt or "실시간 반영됩니다" in txt:
-                                        return True
+                                if "실시간 반영됩니다" in h_s or "확인된 이슈 없" in h_s or "특이 사항 없" in h_s:
+                                    h_s = ""
+                                if "실시간 반영됩니다" in a_s or "확인된 이슈 없" in a_s or "특이 사항 없" in a_s:
+                                    a_s = ""
+                                def _normalize_batch_line(txt: str, tgt_en: str, tgt_ko: str, oth_en: str, oth_ko: str) -> str:
+                                    if not txt:
+                                        return ""
                                     m_tag = re.search(r"\[([^\]]+)\]", txt)
                                     if m_tag:
                                         tag_team = m_tag.group(1).strip()
-                                        if tag_team in ("부상/결장", "징계", "복귀", "감독", "선발", "이슈"):
-                                            return False
-                                        if not (_title_matches_team(tag_team, it["home"], h_ko_n) or _title_matches_team(tag_team, it["away"], a_ko_n)):
-                                            return False
-                                    return True
-                                if not _is_valid_match_team_summary(h_s):
-                                    h_s = "공식 발표·언론 보도 확인 시 실시간 반영됩니다."
-                                if not _is_valid_match_team_summary(a_s):
-                                    a_s = "공식 발표·언론 보도 확인 시 실시간 반영됩니다."
-                                if h_s and a_s and h_s == a_s and "공식 발표·언론 보도 확인 시 실시간 반영됩니다." not in h_s:
-                                    h_ko_n = _to_ko_search_name(it["home"])
-                                    a_ko_n = _to_ko_search_name(it["away"])
+                                        if tag_team in ("부상/결장", "징계", "복귀", "감독", "선발", "이슈") or not (_title_matches_team(tag_team, tgt_en, tgt_ko) or _title_matches_team(tag_team, oth_en, oth_ko)):
+                                            txt = re.sub(r"\[[^\]]+\]", f"[{tgt_ko}]", txt, count=1)
+                                    return txt
+                                h_s = _normalize_batch_line(h_s, it["home"], h_ko_n, it["away"], a_ko_n)
+                                a_s = _normalize_batch_line(a_s, it["away"], a_ko_n, it["home"], h_ko_n)
+                                if h_s and a_s and h_s == a_s:
                                     in_h = _title_matches_team(h_s, it["home"], h_ko_n)
                                     in_a = _title_matches_team(a_s, it["away"], a_ko_n)
                                     if in_a and not in_h:
-                                        h_s = "공식 발표·언론 보도 확인 시 실시간 반영됩니다."
+                                        h_s = ""
                                     else:
-                                        a_s = "공식 발표·언론 보도 확인 시 실시간 반영됩니다."
+                                        a_s = ""
+                                if h_s and h_en and "<<EN>>" not in h_s:
+                                    h_en_c = re.sub(r'[\s"\',}]+$', '', h_en).strip()
+                                    if h_en_c:
+                                        h_s = f"{h_s} <<EN>> {h_en_c}"
+                                if a_s and a_en and "<<EN>>" not in a_s:
+                                    a_en_c = re.sub(r'[\s"\',}]+$', '', a_en).strip()
+                                    if a_en_c:
+                                        a_s = f"{a_s} <<EN>> {a_en_c}"
                                 if h_s or a_s:
                                     out[ck] = (h_s, a_s)
                         if out:
@@ -1960,7 +1976,7 @@ def run_team_issue_sync() -> int:
     try:
         if ws.col_count < 45:
             ws.resize(rows=max(ws.row_count, 500), cols=45)
-        raw_as1 = (rows[0][44].strip() if (rows and len(rows[0]) > 44) else "")
+        raw_as1 = (all_rows[0][44].strip() if (all_rows and len(all_rows[0]) > 44) else "")
         if raw_as1.startswith("STAGE_CACHE::"):
             sheet_stage_map = json.loads(raw_as1.split("::", 1)[1].strip())
     except Exception:
@@ -1970,7 +1986,7 @@ def run_team_issue_sync() -> int:
         if _classify_round_competition(league) == "컵대회":
             continue
         hrs_to_ko = (kdt - now).total_seconds() / 3600.0 if kdt else 24.0
-        if kdt and hrs_to_ko > 65.0:
+        if kdt and hrs_to_ko > 50.0:
             wait_msg = "경기 시작 2일 전부터 실시간 반영됩니다."
             if curr_ap != wait_msg:
                 batch_updates.append({"range": f"AP{idx}", "values": [[wait_msg]]})
@@ -1987,7 +2003,7 @@ def run_team_issue_sync() -> int:
         within_48h_rows.append((idx, league, home_team, away_team, slug, curr_ap, kdt, hrs_to_ko))
 
     use_grounding_now = bool(USE_GOOGLE_SEARCH_GROUNDING and GEMINI_API_KEY.strip() and not _GROUNDING_DISABLED)
-    print(f"▶ [팀 이슈 수집] 72시간 이내 대상 {len(within_48h_rows)}경기 점검 중... (모드: {'구글검색 그라운딩 4단계 자동갱신(72h/48h/24h/5h)' if use_grounding_now else '무료 RSS 요약'})")
+    print(f"▶ [팀 이슈 수집] 50시간 이내 대상 {len(within_48h_rows)}경기 점검 중... (모드: {'구글검색 그라운딩 3단계 자동갱신(48h/24h/6h) + RSS 자동보충' if use_grounding_now else '무료 RSS 요약'})")
 
     # 1-a: ESPN 무료 공식 라인업/부상 조회 + 단계별 캐시 확인 (48h / 24h / 5h)
     for idx, league, home_team, away_team, slug, curr_ap, kdt, hrs_to_ko in within_48h_rows:
@@ -2081,6 +2097,8 @@ def run_team_issue_sync() -> int:
                     "away": fa,
                 }
                 ai_cache_dirty = True
+            if not fh or not fa:
+                rss_fallback_rows.append(first_it)
             rest_todo = grounding_todo[1:]
             if rest_todo:
                 def _paced_grounding(it_arg):
@@ -2102,8 +2120,12 @@ def run_team_issue_sync() -> int:
                                         "away": ga,
                                     }
                                     ai_cache_dirty = True
+                                if not gh or not ga:
+                                    rss_fallback_rows.append(it)
+                            else:
+                                rss_fallback_rows.append(it)
                         except Exception:
-                            pass
+                            rss_fallback_rows.append(it)
         else:
             # 그라운딩 미지원 키이거나 일시 오류 -> 무료 RSS 배치 요약으로 자동 폴백
             rss_fallback_rows.extend(grounding_todo)
@@ -2135,7 +2157,10 @@ def run_team_issue_sync() -> int:
             )
             if GEMINI_API_KEY.strip():
                 if cache_valid:
-                    batch_results[it["cache_key"]] = (cached_entry.get("home", ""), cached_entry.get("away", ""))
+                    prev_gh, prev_ga = batch_results.get(it["cache_key"], ("", ""))
+                    ch = prev_gh or cached_entry.get("home", "")
+                    ca = prev_ga or cached_entry.get("away", "")
+                    batch_results[it["cache_key"]] = (ch, ca)
                 elif h_cands or a_cands:
                     gemini_todo.append({
                         "cache_key": it["cache_key"],
@@ -2161,9 +2186,13 @@ def run_team_issue_sync() -> int:
                             gh = f"{gh} [URL:{it['h_url']}]"
                         if ga and it["a_url"] and "실시간 반영" not in ga and "특이 결장" not in ga and "[URL:" not in ga:
                             ga = f"{ga} [URL:{it['a_url']}]"
-                        batch_results[ck] = (gh, ga)
-                        ai_cache[ck] = {"sig": it["rss_sig"], "ts": now_ts, "home": gh, "away": ga}
-                        ai_cache_dirty = True
+                        prev_gh, prev_ga = batch_results.get(ck, ("", ""))
+                        merged_h = prev_gh or gh
+                        merged_a = prev_ga or ga
+                        batch_results[ck] = (merged_h, merged_a)
+                        if merged_h or merged_a:
+                            ai_cache[ck] = {"sig": it["rss_sig"], "ts": now_ts, "home": merged_h, "away": merged_a}
+                            ai_cache_dirty = True
                 if b_i + 15 < len(gemini_todo):
                     time.sleep(2.5)
 
@@ -2189,16 +2218,15 @@ def run_team_issue_sync() -> int:
         if ai_a and "결장/부상:" not in a_ext:
             a_ext = f"{a_ext} / {ai_a}" if a_ext else ai_a
 
-        # 그라운딩이 비활성화된 경우에만 무료 RSS 단순 제목 폴백 허용
-        if not use_grounding_now or _GROUNDING_DISABLED:
-            if "결장/부상:" not in h_ext and not ai_h:
-                h_news = _fetch_google_news_team_issue(item["home"], news_cache)
-                if h_news:
-                    h_ext = f"{h_ext} / {h_news}" if h_ext else h_news
-            if "결장/부상:" not in a_ext and not ai_a:
-                a_news = _fetch_google_news_team_issue(item["away"], news_cache)
-                if a_news:
-                    a_ext = f"{a_ext} / {a_news}" if a_ext else a_news
+        # 그라운딩·배치 요약에서도 비어 있는 개별 팀은 무료 구글뉴스 RSS 헤드라인으로 마지막 보충
+        if "결장/부상:" not in h_ext and not ai_h:
+            h_news = _fetch_google_news_team_issue(item["home"], news_cache)
+            if h_news:
+                h_ext = f"{h_ext} / {h_news}" if h_ext else h_news
+        if "결장/부상:" not in a_ext and not ai_a:
+            a_news = _fetch_google_news_team_issue(item["away"], news_cache)
+            if a_news:
+                a_ext = f"{a_ext} / {a_news}" if a_ext else a_news
 
         h_stats = lookup_club_master(item["home"], elo_dict)
         a_stats = lookup_club_master(item["away"], elo_dict)
@@ -2261,9 +2289,12 @@ def run_team_issue_sync() -> int:
     if ai_cache_dirty:
         _save_ai_issue_cache(ai_cache)
         for it in active_items:
-            if it["cache_key"] in batch_results:
-                sheet_stage_map[it["cache_key"]] = it["stage"]
-                sheet_stage_dirty = True
+            ck = it["cache_key"]
+            if ck in batch_results:
+                bh, ba = batch_results[ck]
+                if bh or ba:
+                    sheet_stage_map[ck] = it["stage"]
+                    sheet_stage_dirty = True
 
     if sheet_stage_dirty and not DRY_RUN:
         try:
