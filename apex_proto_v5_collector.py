@@ -951,13 +951,13 @@ def _extract_espn_soccer_boxscore(
 
     def _fmt(h1: int, a1: int, h2=None, a2=None, et_h=None, et_a=None) -> str:
         if h2 is None or a2 is None:
-            return f"BS:{h1}-{a1}"
+            return f"BS2:{h1}-{a1}"
         if pk_h is not None and pk_a is not None:
             et_seg = f"{et_h}-{et_a}" if (et_h is not None and et_a is not None) else "-"
-            return f"BS:{h1}-{a1},{h2}-{a2},{et_seg},{pk_h}-{pk_a}"
+            return f"BS2:{h1}-{a1},{h2}-{a2},{et_seg},{pk_h}-{pk_a}"
         if et_h is not None and et_a is not None:
-            return f"BS:{h1}-{a1},{h2}-{a2},{et_h}-{et_a}"
-        return f"BS:{h1}-{a1},{h2}-{a2}"
+            return f"BS2:{h1}-{a1},{h2}-{a2},{et_h}-{et_a}"
+        return f"BS2:{h1}-{a1},{h2}-{a2}"
 
     # 1) competitor.linescores가 정상 제공되는 경우 우선 사용
     def _parse_ls(cobj: Dict[str, Any]):
@@ -979,7 +979,7 @@ def _extract_espn_soccer_boxscore(
 
     h_ls = _parse_ls(h_comp)
     a_ls = _parse_ls(a_comp)
-    if h_ls and a_ls and sum(h_ls) == sh and sum(a_ls) == sa:
+    if h_ls and a_ls and (len(h_ls) >= 2 and len(a_ls) >= 2 or (not is_final and period <= 1)) and sum(h_ls) == sh and sum(a_ls) == sa:
         h1, a1 = h_ls[0], a_ls[0]
         if len(h_ls) == 1 and len(a_ls) == 1 and not is_final and period <= 1:
             return _fmt(h1, a1)
@@ -1105,7 +1105,7 @@ def run_free_score_sync() -> int:
         away_team = row[4].strip()
         curr_ao = row[40].strip() if len(row) > 40 else ""
 
-        if not match_id or not kickoff_str or (curr_ao.startswith("FINAL|") and "|BS:" in curr_ao):
+        if not match_id or not kickoff_str or (curr_ao.startswith("FINAL|") and "|BS2:" in curr_ao):
             continue
 
         kdt = _parse_kst_dt(kickoff_str)
