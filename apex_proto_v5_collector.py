@@ -3007,8 +3007,110 @@ def shin_devig_2way(odd_h: float, odd_a: float) -> Tuple[float, float]:
         return 0.5, 0.5
 
 
+SOCCER_SKEY_MATCHERS: List[Tuple[str, Tuple[str, ...]]] = [
+    ("soccer_epl", ("epl", "premier league", "잉글랜드 프리미어")),
+    ("soccer_italy_serie_a", ("serie a", "세리에")),
+    ("soccer_spain_la_liga", ("la liga", "라리가")),
+    ("soccer_germany_bundesliga", ("bundesliga", "분데스")),
+    ("soccer_france_ligue_one", ("ligue 1", "ligue one", "리그앙")),
+    ("soccer_uefa_champs_league", ("champions", "ucl", "챔피언스")),
+    ("soccer_uefa_europa_league", ("europa", "uel", "유로파")),
+    ("soccer_uefa_nations_league", ("nations", "네이션스")),
+    ("soccer_fifa_world_cup_qualifiers_europe", ("qualif", "예선")),
+    ("soccer_fifa_world_cup", ("world cup", "월드컵")),
+]
+
+
+def _match_sheet_league_to_skey(league_str: str) -> Optional[str]:
+    low = str(league_str or "").strip().lower()
+    if not low:
+        return None
+    for skey, kws in SOCCER_SKEY_MATCHERS:
+        if any(k in low for k in kws):
+            return skey
+    return None
+
+
+def _parse_odds_league_cache(ar1_raw: str, active_keys: List[str]) -> Dict[str, str]:
+    """AR1 셀의 리그별 마지막 수집 시각 캐시 로드 (구버전 ODDS_SYNC:: 자동 호환)"""
+    raw = str(ar1_raw or "").strip()
+    if raw.startswith("ODDS_LEAGUE_CACHE::"):
+        try:
+            obj = json.loads(raw.split("::", 1)[1].strip())
+            if isinstance(obj, dict):
+                return {str(k): str(v) for k, v in obj.items() if v}
+        except Exception:
+            return {}
+    if raw.startswith("ODDS_SYNC::"):
+        ts = raw.split("::", 1)[1].strip()
+        if ts:
+            return {k: ts for k in active_keys}
+    return {}
+
+
+def _select_soccer_odds_leagues_to_fetch(
+    active_keys: List[str],
+    all_vals: List[List[str]],
+    league_cache: Dict[str, str],
+    now_kst: datetime,
+    imminent_window_h: float = 12.0,
+    active_window_h: float = 36.0,
+    imminent_cooldown_h: float = 3.5,
+    normal_cooldown_h: float = 18.0,
+    discovery_cooldown_h: float = 48.0,
+) -> Tuple[List[Tuple[str, str]], Dict[str, Optional[float]]]:
+    """시트 예정 경기 기준으로 리그별 적응형 쿨타임 판정:
+    - 12시간 이내 임박 경기 보유 리그: 3.5시간 간격 집중 갱신
+    - 36시간 이내 예정 경기 보유 리그: 18시간 간격 갱신
+    - 36시간 초과 경기만 있는 리그: 크레딧 절약 스킵
+    - 시트에 예정 경기가 아예 0건인 활성 리그: 48시간마다 1회 신규 일정 발굴
+    """
+    min_hrs_by_skey: Dict[str, Optional[float]] = {k: None for k in active_keys}
+    for row in all_vals[1:]:
+        if len(row) < 5 or not row[0].strip() or not row[2].strip():
+            continue
+        ao_val = row[40].strip().upper() if len(row) > 40 else ""
+        if ao_val.startswith("FINAL|") or ao_val.startswith("LIVE|"):
+            continue
+        kdt = _parse_kst_dt(row[2].strip())
+        if not kdt or kdt <= now_kst:
+            continue
+        skey = _match_sheet_league_to_skey(row[1])
+        if skey not in min_hrs_by_skey:
+            continue
+        hrs = (kdt - now_kst).total_seconds() / 3600.0
+        cur_min = min_hrs_by_skey[skey]
+        if cur_min is None or hrs < cur_min:
+            min_hrs_by_skey[skey] = hrs
+
+    to_fetch: List[Tuple[str, str]] = []
+    for skey in active_keys:
+        min_hrs = min_hrs_by_skey.get(skey)
+        last_str = league_cache.get(skey, "")
+        elapsed_h = 9999.0
+        if last_str:
+            try:
+                last_dt = datetime.strptime(last_str, "%Y-%m-%d %H:%M")
+                elapsed_h = (now_kst - last_dt).total_seconds() / 3600.0
+            except Exception:
+                elapsed_h = 9999.0
+
+        if min_hrs is not None and min_hrs <= imminent_window_h:
+            if elapsed_h >= imminent_cooldown_h:
+                to_fetch.append((skey, f"임박({min_hrs:.1f}h전·{imminent_cooldown_h}h주기)"))
+        elif min_hrs is not None and min_hrs <= active_window_h:
+            if elapsed_h >= normal_cooldown_h:
+                to_fetch.append((skey, f"36h내({min_hrs:.1f}h전·{normal_cooldown_h:.0f}h주기)"))
+        elif min_hrs is None:
+            if elapsed_h >= discovery_cooldown_h:
+                to_fetch.append((skey, f"신규일정탐색({discovery_cooldown_h:.0f}h주기)"))
+        # min_hrs > 36h 인 리그는 크레딧 절약을 위해 스킵
+
+    return to_fetch, min_hrs_by_skey
+
+
 def run_soccer_odds_sync() -> int:
-    """GitHub 봇 통합: 하루 1회(20시간 쿨타임) The Odds API 피나클 축구 배당 자동 수집"""
+    """GitHub 봇 통합: 리그별 적응형 쿨타임(임박 12h내 3.5h / 36h내 18h / 그 외 스킵) The Odds API 피나클 축구 배당 수집"""
     if not ODDS_API_KEY:
         print("[축구 배당 스킵] ODDS_API_KEY 환경변수가 비어 있어 기존 시트/앱스크립트 값을 유지합니다.")
         return 0
@@ -3024,18 +3126,8 @@ def run_soccer_odds_sync() -> int:
         return 0
 
     now_kst = _now_kst()
-    # 20시간 쿨타임 체크 (AR1 셀에 마지막 수집 시각 저장 -> 월 ~390 크레딧 안전 유지)
-    try:
-        ar1 = (ws.acell("AR1").value or "").strip()
-        if ar1.startswith("ODDS_SYNC::"):
-            last_dt = datetime.strptime(ar1.split("::", 1)[1].strip(), "%Y-%m-%d %H:%M")
-            if (now_kst - last_dt).total_seconds() < 20 * 3600:
-                print(f"[축구 배당 쿨타임] 최근 수집({ar1.split('::', 1)[1]}) 후 20시간 미경과 -> 크레딧 절약 스킵")
-                return 0
-    except Exception:
-        pass
 
-    # 무료(/v4/sports/) 활성 대회 사전 필터
+    # 무료(/v4/sports/, 크레딧 0) 활성 대회 사전 필터
     active_keys = []
     try:
         sp_res = requests.get(f"https://api.the-odds-api.com/v4/sports/?apiKey={ODDS_API_KEY}", timeout=15)
@@ -3048,7 +3140,25 @@ def run_soccer_odds_sync() -> int:
     if not active_keys:
         active_keys = SOCCER_ODDS_SPORTS[:7]
 
+    if ws.col_count < 48:
+        ws.resize(rows=max(ws.row_count, 500), cols=48)
     all_vals = ws.get_all_values()
+    ar1_raw = (all_vals[0][43].strip() if (all_vals and len(all_vals[0]) > 43) else "")
+    if not ar1_raw:
+        try:
+            ar1_raw = (ws.acell("AR1").value or "").strip()
+        except Exception:
+            ar1_raw = ""
+
+    league_cache = _parse_odds_league_cache(ar1_raw, active_keys)
+    to_fetch, min_hrs_map = _select_soccer_odds_leagues_to_fetch(
+        active_keys, all_vals, league_cache, now_kst
+    )
+
+    if not to_fetch:
+        print("[축구 배당 스킵] 36시간 이내 갱신 대상 리그 없음(또는 리그별 쿨타임 미경과) -> 크레딧 절약")
+        return 0
+
     id_row_map = {}
     for r_idx, row in enumerate(all_vals[1:], start=2):
         if row and row[0].strip():
@@ -3057,8 +3167,11 @@ def run_soccer_odds_sync() -> int:
     limit_kst = now_kst + timedelta(days=5)
     updates = []
     new_rows = []
+    fetched_keys: List[str] = []
 
-    for skey in active_keys:
+    print("▶ [축구 배당 선별 수집] 대상:", ", ".join(f"{k}[{reason}]" for k, reason in to_fetch))
+
+    for skey, _reason in to_fetch:
         try:
             r = requests.get(
                 f"https://api.the-odds-api.com/v4/sports/{skey}/odds/?apiKey={ODDS_API_KEY}&regions=eu&markets=h2h&bookmakers=pinnacle",
@@ -3069,6 +3182,9 @@ def run_soccer_odds_sync() -> int:
             events = r.json()
             if not isinstance(events, list):
                 continue
+            fetched_keys.append(skey)
+            league_cache[skey] = now_kst.strftime("%Y-%m-%d %H:%M")
+
             for ev in events:
                 eid = str(ev.get("id") or "").strip()
                 ct_str = str(ev.get("commence_time") or "")
@@ -3100,6 +3216,10 @@ def run_soccer_odds_sync() -> int:
                 kick_str = kick_kst.strftime("%Y-%m-%d %H:%M")
                 league_title = str(ev.get("sport_title") or skey)
 
+                bet_h = round(max(1.10, float(o_h) * 0.88), 2)
+                bet_d = round(max(1.80, float(o_d) * 0.87), 2)
+                bet_a = round(max(1.10, float(o_a) * 0.88), 2)
+
                 if eid in id_row_map:
                     r_idx, old_row = id_row_map[eid]
                     ao_val = old_row[40].strip().upper() if len(old_row) > 40 else ""
@@ -3107,8 +3227,19 @@ def run_soccer_odds_sync() -> int:
                         continue
                     updates.append({"range": f"C{r_idx}", "values": [[kick_str]]})
                     updates.append({"range": f"M{r_idx}:R{r_idx}", "values": [[float(o_h), float(o_d), float(o_a), round(sh_h, 4), round(sh_d, 4), round(sh_a, 4)]]})
+                    updates.append({"range": f"S{r_idx}:U{r_idx}", "values": [[bet_h, bet_d, bet_a]]})
+                    # AT:AV(45~47) 초기 오프닝 배당이 비어 있을 때만 최초 1회 고정 저장 (기존 시트 배당 우선 보존)
+                    old_open_h = old_row[45].strip() if len(old_row) > 45 else ""
+                    if not old_open_h:
+                        try:
+                            init_h = float(old_row[12]) if (len(old_row) > 12 and old_row[12].strip()) else float(o_h)
+                            init_d = float(old_row[13]) if (len(old_row) > 13 and old_row[13].strip()) else float(o_d)
+                            init_a = float(old_row[14]) if (len(old_row) > 14 and old_row[14].strip()) else float(o_a)
+                        except ValueError:
+                            init_h, init_d, init_a = float(o_h), float(o_d), float(o_a)
+                        updates.append({"range": f"AT{r_idx}:AV{r_idx}", "values": [[init_h, init_d, init_a]]})
                 else:
-                    row_arr = [""] * 18
+                    row_arr = [""] * 48
                     row_arr[0] = eid
                     row_arr[1] = league_title
                     row_arr[2] = kick_str
@@ -3120,6 +3251,12 @@ def run_soccer_odds_sync() -> int:
                     row_arr[15] = round(sh_h, 4)
                     row_arr[16] = round(sh_d, 4)
                     row_arr[17] = round(sh_a, 4)
+                    row_arr[18] = bet_h
+                    row_arr[19] = bet_d
+                    row_arr[20] = bet_a
+                    row_arr[45] = float(o_h)
+                    row_arr[46] = float(o_d)
+                    row_arr[47] = float(o_a)
                     new_rows.append(row_arr)
         except Exception as e:
             print(f"[축구 배당 수집 오류 {skey}] {e}")
@@ -3130,13 +3267,14 @@ def run_soccer_odds_sync() -> int:
     if new_rows and not DRY_RUN:
         ws.append_rows(new_rows, value_input_option="USER_ENTERED")
 
-    try:
-        if not DRY_RUN:
-            ws.update(range_name="AR1", values=[[f"ODDS_SYNC::{now_kst.strftime('%Y-%m-%d %H:%M')}"]], value_input_option="RAW")
-    except Exception:
-        pass
+    if fetched_keys and not DRY_RUN:
+        try:
+            cache_payload = "ODDS_LEAGUE_CACHE::" + json.dumps(league_cache, ensure_ascii=False)
+            ws.update(range_name="AR1", values=[[cache_payload]], value_input_option="RAW")
+        except Exception as e:
+            print(f"[축구 배당 캐시 AR1 저장 경고] {e}")
 
-    print(f"[축구 배당 완료] 활성 {len(active_keys)}개 대회 | 갱신 {len(updates)//2}건 · 신규 {len(new_rows)}건")
+    print(f"[축구 배당 완료] 호출 {len(fetched_keys)}/{len(active_keys)}개 대회 | 갱신 {len(updates)//2}건 · 신규 {len(new_rows)}건")
     return len(new_rows) + (len(updates) // 2)
 
 
