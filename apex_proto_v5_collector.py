@@ -402,8 +402,11 @@ def calculate_hybrid_lambda_mu(
         total_goals_implied = max(2.15, min(3.35, 2.72 - (shin_d - 0.25) * 2.2))
         mkt_lam = (total_goals_implied + goal_diff_implied) / 2.0
         mkt_mu = (total_goals_implied - goal_diff_implied) / 2.0
-        lambda_base = (lambda_base * 0.45) + (mkt_lam * 0.55)
-        mu_base = (mu_base * 0.45) + (mkt_mu * 0.55)
+        is_euro_comp = any(k in str(league_str or "").lower() for k in ("champions", "ucl", "europa", "uel", "conference", "챔피언스", "유로파"))
+        mkt_w = 0.68 if is_euro_comp else 0.55
+        model_w = 1.0 - mkt_w
+        lambda_base = (lambda_base * model_w) + (mkt_lam * mkt_w)
+        mu_base = (mu_base * model_w) + (mkt_mu * mkt_w)
 
     c_tac_home, c_tac_away = 1.00, 1.00
     ppda_diff_home = away_stats["ppda"] - home_stats["ppda"]
@@ -433,7 +436,7 @@ def calculate_hybrid_lambda_mu(
 # [레이어 4] 이변량 딕슨-콜스(Bivariate Dixon-Coles) 10x10 행렬 생성기
 # ==========================================
 def build_dixon_coles_markets(lam: float, mu: float, league_str: str) -> Dict[str, float]:
-    rho = DIXON_COLES_RHO_UCL if "Champions" in league_str else DIXON_COLES_RHO_DEFAULT
+    rho = DIXON_COLES_RHO_UCL if any(k in str(league_str or "").lower() for k in ("champions", "ucl", "europa", "uel", "챔피언스", "유로파")) else DIXON_COLES_RHO_DEFAULT
     max_goals = 10
     matrix = np.zeros((max_goals, max_goals))
 
@@ -752,6 +755,26 @@ def run_sheet_sync_scan() -> int:
             ]],
         })
         updated_count += 1
+
+    # ★ 킥오프 5일(120h) 이내 예정 경기 무료 Open-Meteo 날씨·잔디 상태 수집 -> AQ열(Row 2+) 저장
+    wx_updated = 0
+    for idx, league, home_team, away_team, slug, curr_ap, kdt in upcoming_rows:
+        if not kdt:
+            continue
+        hrs_wx = (kdt - now).total_seconds() / 3600.0
+        if not (-0.5 <= hrs_wx <= 120.0):
+            continue
+        row_data = all_rows[idx - 1] if (idx - 1) < len(all_rows) else []
+        curr_aq = row_data[42].strip() if len(row_data) > 42 else ""
+        # 48시간 초과 경기는 이미 날씨가 있으면 재조회 스킵, 48시간 이내는 최신 예보로 갱신
+        if curr_aq and hrs_wx > 48.0:
+            continue
+        wx_str = _fetch_kickoff_weather_bilingual(home_team, kdt)
+        if wx_str and wx_str != curr_aq:
+            batch_updates.append({"range": f"AQ{idx}", "values": [[wx_str]]})
+            wx_updated += 1
+    if wx_updated > 0:
+        print(f"🌤️ [경기 날씨·잔디 동기화] 총 {wx_updated}개 경기의 킥오프 예보를 시트 AQ열에 기록했습니다!")
 
     if batch_updates and not DRY_RUN:
         chunk_size = 60
@@ -1134,11 +1157,22 @@ def _extract_espn_event_issues(slug: str, event_id: str, home_team: str, away_te
                 elif _teams_match(away_team, [t_name]):
                     a_starters_en = starters[:11]
 
-        # 1시간 전 공식 선발 명단 수집·번역 비활성화 (한국 시간 새벽 킥오프 특성상 48h/24h/6h 부상·결장 브리핑에 집중)
+        # 60분 전 공식 선발 11명 복원: 영문은 ESPN 원문 무료, 한글은 초경량 1회 번역(약 0.4원) 후 한/영 병기 반환
+        h_xi_pair = ("", "")
+        a_xi_pair = ("", "")
+        if h_starters_en or a_starters_en:
+            h_ko_nm = _to_ko_search_name(home_team)
+            a_ko_nm = _to_ko_search_name(away_team)
+            h_starters_ko, a_starters_ko = _translate_lineup_names_ko(h_ko_nm, a_ko_nm, h_starters_en, a_starters_en)
+            if h_starters_en:
+                h_xi_pair = (", ".join(h_starters_ko[:11]), ", ".join(h_starters_en[:11]))
+            if a_starters_en:
+                a_xi_pair = (", ".join(a_starters_ko[:11]), ", ".join(a_starters_en[:11]))
     except Exception:
-        pass
+        h_xi_pair = ("", "")
+        a_xi_pair = ("", "")
 
-    return (" / ".join(h_items), " / ".join(a_items))
+    return (" / ".join(h_items), " / ".join(a_items), h_xi_pair, a_xi_pair)
 
 
 TEAM_KO_SEARCH_MAP = {"Arsenal": "아스널", "Aston Villa": "아스톤 빌라", "Bournemouth": "본머스", "Brentford": "브렌트포드", "Brighton": "브라이튼", "Brighton and Hove Albion": "브라이튼", "Chelsea": "첼시", "Crystal Palace": "크리스탈 팰리스", "Everton": "에버턴", "Fulham": "풀럼", "Ipswich Town": "입스위치", "Leicester City": "레스터 시티", "Liverpool": "리버풀", "Manchester City": "맨체스터 시티", "Manchester United": "맨체스터 Utd", "Newcastle United": "뉴캐슬", "Nottingham Forest": "노팅엄", "Southampton": "사우샘프턴", "Tottenham": "토트넘", "Tottenham Hotspur": "토트넘", "West Ham": "웨스트햄", "West Ham United": "웨스트햄", "Wolverhampton": "울버햄튼", "Wolverhampton Wanderers": "울버햄튼", "Hull City": "헐 시티", "Sunderland": "선덜랜드", "Leeds United": "리즈 유나이티드", "Burnley": "번리", "Sheffield United": "셰필드", "Real Madrid": "레알 마드리드", "Barcelona": "바르셀로나", "Atlético Madrid": "AT 마드리드", "Atletico Madrid": "AT 마드리드", "Athletic Bilbao": "빌바오", "Athletic Club": "빌바오", "Real Betis": "레알 베티스", "Real Betis Balompié": "레알 베티스", "Real Sociedad": "소시에다드", "Villarreal": "비야레알", "Sevilla": "세비야", "Sevilla FC": "세비야", "Valencia": "발렌시아", "Girona": "지로나", "Celta Vigo": "셀타 비고", "Mallorca": "마요르카", "RCD Mallorca": "마요르카", "Osasuna": "오사수나", "CA Osasuna": "오사수나", "Rayo Vallecano": "라요", "Getafe": "헤타페", "Espanyol": "에스파뇰", "RCD Espanyol": "에스파뇰", "Alaves": "알라베스", "Deportivo Alavés": "알라베스", "Las Palmas": "라스팔마스", "Leganes": "레가네스", "CD Leganés": "레가네스", "Valladolid": "바야돌리드", "Real Valladolid": "바야돌리드", "Elche": "엘체", "Elche CF": "엘체", "Deportivo La Coruna": "데포르티보", "Deportivo La Coruña": "데포르티보", "Inter": "인터 밀란", "Inter Milan": "인터 밀란", "Internazionale": "인터 밀란", "AC Milan": "AC 밀란", "Juventus": "유벤투스", "Napoli": "나폴리", "SSC Napoli": "나폴리", "Atalanta": "아탈란타", "Atalanta BC": "아탈란타", "Roma": "AS 로마", "AS Roma": "AS 로마", "Lazio": "라치오", "SS Lazio": "라치오", "Fiorentina": "피오렌티나", "ACF Fiorentina": "피오렌티나", "Bologna": "볼로냐", "Bologna FC": "볼로냐", "Torino": "토리노", "Monza": "몬차", "Genoa": "제노아", "Genoa CFC": "제노아", "Udinese": "우디네세", "Cagliari": "칼리아리", "Empoli": "엠폴리", "Parma": "파르마", "Parma Calcio": "파르마", "Verona": "베로나", "Hellas Verona": "베로나", "Como": "코모", "Venezia": "베네치아", "Lecce": "레체", "Sassuolo": "사수올로", "US Sassuolo Calcio": "사수올로", "Salernitana": "살레르니타나", "Bayern Munich": "바이에른 뮌헨", "FC Bayern München": "바이에른 뮌헨", "Bayer Leverkusen": "레버쿠젠", "Borussia Dortmund": "도르트문트", "Dortmund": "도르트문트", "RB Leipzig": "라이프치히", "VfB Stuttgart": "슈투트가르트", "Stuttgart": "슈투트가르트", "Eintracht Frankfurt": "프랑크푸르트", "Frankfurt": "프랑크푸르트", "Hoffenheim": "호펜하임", "TSG Hoffenheim": "호펜하임", "SC Freiburg": "프라이부르크", "Freiburg": "프라이부르크", "Werder Bremen": "브레멘", "Bremen": "브레멘", "FC Augsburg": "아우크스부르크", "Augsburg": "아우크스부르크", "VfL Wolfsburg": "볼프스부르크", "Wolfsburg": "볼프스부르크", "Borussia Monchengladbach": "묀헨글라트바흐", "Mönchengladbach": "묀헨글라트바흐", "Union Berlin": "우니온 베를린", "Mainz 05": "마인츠", "1. FSV Mainz 05": "마인츠", "FC St. Pauli": "장크트파울리", "Holstein Kiel": "홀슈타인 킬", "VfL Bochum": "보훔", "Bochum": "보훔", "FC Heidenheim": "하이덴하임", "1. FC Köln": "쾰른", "FC Köln": "쾰른", "1. FC Koln": "쾰른", "FC Cologne": "쾰른", "Cologne": "쾰른", "San Marino": "산마리노", "Belarus": "벨라루스", "Paris Saint Germain": "파리 생제르맹", "Paris Saint-Germain": "파리 생제르맹", "Paris SG": "파리 생제르맹", "Monaco": "모나코", "AS Monaco": "모나코", "Marseille": "마르세유", "Olympique de Marseille": "마르세유", "Lille": "릴", "Lille OSC": "릴", "Lyon": "리옹", "Olympique Lyonnais": "리옹", "Nice": "니스", "OGC Nice": "니스", "Lens": "랑스", "RC Lens": "랑스", "Rennes": "스타드 렌", "Stade Rennais": "스타드 렌", "Reims": "랭스", "Stade de Reims": "랭스", "Toulouse": "툴루즈", "Strasbourg": "스트라스부르", "RC Strasbourg": "스트라스부르", "Montpellier": "몽펠리에", "Nantes": "낭트", "FC Nantes": "낭트", "Auxerre": "오세르", "AJ Auxerre": "오세르", "Angers": "앙제", "Saint-Etienne": "생테티엔", "Le Havre": "르아브르", "Brest": "브레스트", "Stade Brestois 29": "브레스트", "Lorient": "로리앙", "FC Lorient": "로리앙", "Troyes": "트루아", "Paris FC": "파리 FC", "Galatasaray": "갈라타사라이", "Fenerbahce": "페네르바체", "Besiktas": "베식타스", "Sporting CP": "스포르팅", "Sporting Lisbon": "스포르팅", "Benfica": "벤피카", "Porto": "포르투", "Ajax": "아약스", "PSV Eindhoven": "PSV", "PSV": "PSV", "Feyenoord": "페예노르트", "Celtic": "셀틱", "Rangers": "레인저스", "Shakhtar Donetsk": "샤흐타르", "Dynamo Kyiv": "디나모 키이우", "Club Brugge": "클럽 브뤼헤", "Red Star Belgrade": "츠르베나 즈베즈다", "Dinamo Zagreb": "디나모 자그레브", "Sparta Prague": "스파르타 프라하", "Slavia Prague": "슬라비아 프라하", "Young Boys": "영 보이스", "South Korea": "대한민국", "Korea Republic": "대한민국", "Japan": "일본", "Iran": "이란", "Australia": "호주", "Saudi Arabia": "사우디아라비아", "Uzbekistan": "우즈베키스탄", "Jordan": "요르단", "Iraq": "이라크", "China": "중국", "Qatar": "카타르", "UAE": "아랍에미리트", "Bahrain": "바레인", "Indonesia": "인도네시아", "Kuwait": "쿠웨이트", "Oman": "오만", "Palestine": "팔레스타인", "North Korea": "북한", "Spain": "스페인", "France": "프랑스", "England": "잉글랜드", "Germany": "독일", "Italy": "이탈리아", "Portugal": "포르투갈", "Netherlands": "네덜란드", "Belgium": "벨기에", "Croatia": "크로아티아", "Denmark": "덴마크", "Switzerland": "스위스", "Austria": "오스트리아", "Turkey": "튀르키예", "Türkiye": "튀르키예", "Ukraine": "우크라이나", "Serbia": "세르비아", "Sweden": "스웨덴", "Poland": "폴란드", "Czech Republic": "체코", "Czechia": "체코", "Norway": "노르웨이", "Scotland": "스코틀랜드", "Hungary": "헝가리", "Slovakia": "슬로바키아", "Greece": "그리스", "Romania": "루마니아", "Wales": "웨일스", "Republic of Ireland": "아일랜드", "Ireland": "아일랜드", "Finland": "핀란드", "Iceland": "아이슬란드", "Bosnia and Herzegovina": "보스니아", "Georgia": "조지아", "Albania": "알바니아", "Slovenia": "슬로베니아", "North Macedonia": "북마케도니아", "Montenegro": "몬테네그로", "Northern Ireland": "북아일랜드", "Israel": "이스라엘", "Bulgaria": "불가리아", "Armenia": "아르메니아", "Kosovo": "코소보", "Kazakhstan": "카자흐스탄", "Azerbaijan": "아제르바이잔", "Luxembourg": "룩셈부르크", "Cyprus": "키프로스", "Estonia": "에스토니아", "Latvia": "라트비아", "Lithuania": "리투아니아", "Argentina": "아르헨티나", "Brazil": "브라질", "Uruguay": "우루과이", "Colombia": "콜롬비아", "Chile": "칠레", "Ecuador": "에콰도르", "Paraguay": "파라과이", "Peru": "페루", "Venezuela": "베네수엘라", "USA": "미국", "United States": "미국", "Mexico": "멕시코", "Canada": "캐나다", "Morocco": "모로코", "Senegal": "세네갈", "Nigeria": "나이지리아", "Egypt": "이집트", "Algeria": "알제리", "Ivory Coast": "코트디부아르", "Cameroon": "카메룬", "Ghana": "가나", "Salzburg": "잘츠부르크", "Sturm Graz": "슈투름 그라츠", "Moldova": "몰도바", "Andorra": "안도라", "Gibraltar": "지브롤터", "Liechtenstein": "리히텐슈타인", "Faroe Islands": "페로 제도", "Bosnia & Herzegovina": "보스니아 헤르체고비나", "Bosnia-Herzegovina": "보스니아 헤르체고비나", "Malta": "몰타", "Macedonia": "북마케도니아", "Turkiye": "튀르키예", "Holland": "네덜란드", "Russia": "러시아", "United Arab Emirates": "아랍에미리트", "Thailand": "태국", "Vietnam": "베트남", "Bolivia": "볼리비아", "Costa Rica": "코스타리카", "Panama": "파나마", "Jamaica": "자메이카", "Tunisia": "튀니지", "Cote d'Ivoire": "코트디부아르", "South Africa": "남아프리카공화국", "New Zealand": "뉴질랜드"}
@@ -1179,7 +1213,7 @@ def _translate_lineup_names_ko(
         '- 반드시 아래 JSON 형식으로만 답해: {"home": ["선수1", ...], "away": ["선수1", ...]}'
     )
     for model_id in GEMINI_MODEL_CHAIN:
-        if model_id in _EXHAUSTED_GEMINI_MODELS:
+        if model_id in _EXHAUSTED_BATCH_MODELS:
             continue
         endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
         try:
@@ -1204,7 +1238,7 @@ def _translate_lineup_names_ko(
                     _LINEUP_KO_MEM_CACHE[sig] = res
                     return res
             elif resp.status_code == 429:
-                _EXHAUSTED_GEMINI_MODELS.add(model_id)
+                _EXHAUSTED_BATCH_MODELS.add(model_id)
         except Exception:
             pass
     return h_names[:11], a_names[:11]
@@ -1426,6 +1460,216 @@ def _split_existing_ap(curr_ap: str) -> Tuple[str, str]:
     a_ok = a_raw if _has_real_issue_text(a_raw) else ""
     return h_ok, a_ok
 
+
+
+def _append_bilingual_lineup(base_txt: str, xi_ko: str, xi_en: str) -> str:
+    """기존 48h/24h/6h 부상·결장 브리핑을 지우지 않고 뒤에 한/영 확정 선발 명단을 자연스럽게 덧붙임"""
+    if not xi_ko and not xi_en:
+        return base_txt
+    txt = str(base_txt or "").strip()
+    url_m = re.search(r"\s*\[URL:[^\]]+\]", txt)
+    url_tag = url_m.group(0) if url_m else ""
+    body = re.sub(r"\s*\[URL:[^\]]+\]", "", txt).strip()
+
+    def _strip_old_xi(seg: str) -> str:
+        parts = [p.strip() for p in seg.split(" / ") if p.strip()]
+        kept = [p for p in parts if "선발확정:" not in p and "Confirmed XI:" not in p]
+        return " / ".join(kept)
+
+    ko_add = f"📋 선발확정: {xi_ko}" if xi_ko else ""
+    en_add = f"📋 Confirmed XI: {xi_en}" if xi_en else ""
+
+    if "<<EN>>" in body:
+        ko_part, en_part = body.split("<<EN>>", 1)
+        ko_part = _strip_old_xi(ko_part.strip())
+        en_part = _strip_old_xi(en_part.strip())
+        ko_final = f"{ko_part} / {ko_add}" if (ko_part and ko_add) else (ko_part or ko_add)
+        en_final = f"{en_part} / {en_add}" if (en_part and en_add) else (en_part or en_add)
+        return f"{ko_final} <<EN>> {en_final}{url_tag}".strip()
+
+    clean_base = _strip_old_xi(body)
+    if clean_base and _has_real_issue_text(clean_base):
+        ko_final = f"{clean_base} / {ko_add}" if ko_add else clean_base
+        en_final = en_add
+        return f"{ko_final} <<EN>> {en_final}{url_tag}".strip() if en_final else f"{ko_final}{url_tag}".strip()
+    return f"{ko_add} <<EN>> {en_add}{url_tag}".strip() if (ko_add and en_add) else (ko_add or en_add)
+
+
+# 주요 축구 구장 위도·경도 및 인조잔디 여부 (lat, lon, is_artificial_turf)
+CLUB_STADIUM_COORDS: Dict[str, Tuple[float, float, bool]] = {
+    # EPL
+    "Arsenal": (51.5549, -0.1084, False), "Aston Villa": (52.5092, -1.8848, False),
+    "Bournemouth": (50.7352, -1.8383, False), "Brentford": (51.4907, -0.2886, False),
+    "Brighton": (50.8616, -0.0837, False), "Brighton and Hove Albion": (50.8616, -0.0837, False),
+    "Burnley": (53.7890, -2.2302, False), "Chelsea": (51.4817, -0.1910, False),
+    "Crystal Palace": (51.3983, -0.0855, False), "Everton": (53.4388, -2.9663, False),
+    "Fulham": (51.4749, -0.2217, False), "Ipswich Town": (52.0550, 1.1447, False),
+    "Leeds United": (53.7778, -1.5722, False), "Leicester City": (52.6204, -1.1422, False),
+    "Liverpool": (53.4308, -2.9608, False), "Manchester City": (53.4831, -2.2004, False),
+    "Manchester United": (53.4631, -2.2913, False), "Newcastle United": (54.9756, -1.6217, False),
+    "Nottingham Forest": (52.9400, -1.1328, False), "Southampton": (50.9058, -1.3910, False),
+    "Sunderland": (54.9144, -1.3882, False), "Tottenham": (51.6043, -0.0664, False),
+    "Tottenham Hotspur": (51.6043, -0.0664, False), "West Ham": (51.5387, -0.0166, False),
+    "West Ham United": (51.5387, -0.0166, False), "Wolverhampton": (52.5902, -2.1304, False),
+    "Wolverhampton Wanderers": (52.5902, -2.1304, False),
+    # La Liga
+    "Real Madrid": (40.4531, -3.6883, False), "Barcelona": (41.3809, 2.1228, False),
+    "Atletico Madrid": (40.4362, -3.5995, False), "Atlético Madrid": (40.4362, -3.5995, False),
+    "Athletic Bilbao": (43.2641, -2.9494, False), "Athletic Club": (43.2641, -2.9494, False),
+    "Real Betis": (37.3565, -5.9818, False), "Real Sociedad": (43.3014, -1.9736, False),
+    "Villarreal": (39.9442, -0.1035, False), "Sevilla": (37.3840, -5.9706, False),
+    "Valencia": (39.4747, -0.3583, False), "Girona": (41.9614, 2.8286, False),
+    "Celta Vigo": (42.2118, -8.7397, False), "Mallorca": (39.5900, 2.6300, False),
+    "Osasuna": (42.7967, -1.6371, False), "CA Osasuna": (42.7967, -1.6371, False),
+    "Rayo Vallecano": (40.3919, -3.6589, False), "Getafe": (40.3256, -3.7149, False),
+    "Espanyol": (41.3479, 2.0757, False), "Alaves": (42.8371, -2.6881, False),
+    "Las Palmas": (28.1003, -15.4567, False), "Leganes": (40.3404, -3.7606, False),
+    "Valladolid": (41.6444, -4.7611, False), "Elche": (38.2670, -0.6633, False),
+    # Bundesliga
+    "Bayern Munich": (48.2188, 11.6247, False), "Bayer Leverkusen": (51.0383, 7.0022, False),
+    "Borussia Dortmund": (51.4926, 7.4518, False), "RB Leipzig": (51.3458, 12.3482, False),
+    "VfB Stuttgart": (48.7922, 9.2321, False), "Stuttgart": (48.7922, 9.2321, False),
+    "Eintracht Frankfurt": (50.0686, 8.6455, False), "SC Freiburg": (48.0211, 7.8297, False),
+    "Freiburg": (48.0211, 7.8297, False), "Hoffenheim": (49.2381, 8.8875, False),
+    "Werder Bremen": (53.0664, 8.8376, False), "FC Augsburg": (48.3231, 10.8858, False),
+    "VfL Wolfsburg": (52.4326, 10.8039, False), "Borussia Monchengladbach": (51.1746, 6.3855, False),
+    "Union Berlin": (52.4572, 13.5681, False), "Mainz 05": (49.9840, 8.2244, False),
+    "FC St. Pauli": (53.5546, 9.9677, False), "FC Heidenheim": (48.6685, 10.1394, False),
+    "1. FC Koln": (50.9335, 6.8750, False), "FC Cologne": (50.9335, 6.8750, False),
+    # Serie A
+    "Inter": (45.4781, 9.1240, False), "Inter Milan": (45.4781, 9.1240, False),
+    "AC Milan": (45.4781, 9.1240, False), "Juventus": (45.1096, 7.6413, False),
+    "Napoli": (40.8279, 14.1931, False), "Atalanta": (45.7092, 9.6808, False),
+    "AS Roma": (41.9341, 12.4547, False), "Roma": (41.9341, 12.4547, False),
+    "Lazio": (41.9341, 12.4547, False), "Fiorentina": (43.7808, 11.2823, False),
+    "Bologna": (44.4923, 11.3097, False), "Torino": (45.0418, 7.6500, False),
+    "Genoa": (44.4165, 8.9525, False), "Udinese": (46.0815, 13.2001, False),
+    "Cagliari": (39.1994, 9.1372, False), "Parma": (44.7950, 10.3383, False),
+    "Verona": (45.4353, 10.9686, False), "Como": (45.8136, 9.0725, False),
+    "Lecce": (40.3653, 18.2089, False), "Sassuolo": (44.7147, 10.6497, False),
+    "Empoli": (43.7264, 10.9550, False), "Monza": (45.5828, 9.3081, False),
+    # Ligue 1
+    "Paris Saint Germain": (48.8414, 2.2530, False), "Paris Saint-Germain": (48.8414, 2.2530, False),
+    "Monaco": (43.7276, 7.4156, False), "AS Monaco": (43.7276, 7.4156, False),
+    "Marseille": (43.2698, 5.3959, False), "Lille": (50.6119, 3.1305, False),
+    "Lyon": (45.7653, 4.9820, False), "Nice": (43.7051, 7.1926, False),
+    "Lens": (50.4328, 2.8150, False), "Rennes": (48.1075, -1.7128, False),
+    "Strasbourg": (48.5600, 7.7550, False), "Toulouse": (43.5831, 1.4341, False),
+    "Nantes": (47.2560, -1.5247, False), "Brest": (48.4029, -4.4616, False),
+    "Reims": (49.2467, 4.0250, False), "Auxerre": (47.7867, 3.5886, False),
+    "Angers": (47.4605, -0.5308, False), "Le Havre": (49.4989, 0.1697, False),
+    "Lorient": (47.7486, -3.3694, False), "Paris FC": (48.8186, 2.3464, False),
+    # UCL / UEL Major Clubs (including artificial turf venues)
+    "Sporting CP": (38.7612, -9.1608, False), "Sporting Lisbon": (38.7612, -9.1608, False),
+    "Benfica": (38.7527, -9.1847, False), "Porto": (41.1618, -8.5836, False),
+    "Ajax": (52.3144, 4.9419, False), "PSV Eindhoven": (51.4417, 5.4675, False),
+    "PSV": (51.4417, 5.4675, False), "Feyenoord": (51.8939, 4.5233, False),
+    "Club Brugge": (51.1933, 3.1806, False), "Celtic": (55.8497, -4.2055, False),
+    "Rangers": (55.8532, -4.3093, False), "Galatasaray": (41.1034, 28.9912, False),
+    "Fenerbahce": (40.9876, 29.0369, False), "Besiktas": (41.0393, 29.9942, False),
+    "AEK Athens": (38.0370, 23.7410, False), "Olympiacos": (37.9464, 23.6644, False),
+    "Panathinaikos": (38.0361, 23.7875, False), "PAOK": (40.6138, 22.9724, False),
+    "Shakhtar Donetsk": (51.5546, 7.0676, False), "Dynamo Kyiv": (50.4333, 30.5219, False),
+    "Red Star Belgrade": (44.7832, 20.4649, False), "Dinamo Zagreb": (45.8189, 16.0180, False),
+    "Sparta Prague": (50.0998, 14.4159, False), "Slavia Prague": (50.0679, 14.4718, False),
+    "Salzburg": (47.8163, 12.9983, False), "Sturm Graz": (47.0462, 15.4545, False),
+    "Bodo/Glimt": (67.2756, 14.4006, True), "Bodø/Glimt": (67.2756, 14.4006, True),
+    "Young Boys": (46.9631, 7.4648, True), "Viking FK": (58.9148, 5.7311, True),
+    "Molde": (62.7336, 7.1476, True), "Sabah FK": (40.4836, 49.7667, False),
+    "Qarabag": (40.4093, 49.8671, False), "AZ Alkmaar": (52.6125, 4.7417, False),
+    "FC Twente": (52.2367, 6.8375, False), "Anderlecht": (50.8342, 4.2983, False),
+    "Union Saint-Gilloise": (50.8183, 4.3292, False), "Midtjylland": (56.1167, 8.9519, False),
+    "FC Copenhagen": (55.7028, 12.5722, False), "Malmo FF": (55.5836, 12.9875, False),
+}
+
+_WX_API_MEM_CACHE: Dict[str, Any] = {}
+
+
+def _lookup_stadium_coords(home_team: str) -> Optional[Tuple[float, float, bool]]:
+    clean = str(home_team or "").strip()
+    if clean in CLUB_STADIUM_COORDS:
+        return CLUB_STADIUM_COORDS[clean]
+    low = clean.lower()
+    for k, v in CLUB_STADIUM_COORDS.items():
+        if k.lower() == low or k.lower() in low or low in k.lower():
+            return v
+    return None
+
+
+def _wmo_weather_label(code: int) -> Tuple[str, str, str]:
+    """WMO weather code -> (emoji, ko_label, en_label)"""
+    if code == 0:
+        return ("☀️", "맑음", "Clear")
+    if code in (1, 2):
+        return ("⛅", "구름조금", "Partly Cloudy")
+    if code == 3:
+        return ("☁️", "흐림", "Cloudy")
+    if code in (45, 48):
+        return ("🌫️", "안개", "Fog")
+    if code in (51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82):
+        return ("🌧️", "비", "Rain")
+    if code in (71, 73, 75, 77, 85, 86):
+        return ("❄️", "눈", "Snow")
+    if code in (95, 96, 99):
+        return ("⛈️", "뇌우", "Storm")
+    return ("🌤️", "구름", "Cloudy")
+
+
+def _fetch_kickoff_weather_bilingual(home_team: str, kdt: Optional[datetime]) -> str:
+    """Open-Meteo 무료 API로 킥오프 시각(KST 기준) 홈 구장 날씨·잔디 상태 한/영 생성 (비용 0원)"""
+    if not kdt:
+        return ""
+    coords = _lookup_stadium_coords(home_team)
+    if not coords:
+        return ""
+    lat, lon, is_turf = coords
+    target_hour = kdt.strftime("%Y-%m-%dT%H:00")
+    cache_key = f"{lat:.2f},{lon:.2f}"
+    hourly = _WX_API_MEM_CACHE.get(cache_key)
+    if hourly is None:
+        try:
+            url = (
+                f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
+                f"&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m"
+                f"&timezone=Asia%2FSeoul&forecast_days=6"
+            )
+            r = requests.get(url, timeout=8)
+            if r.status_code == 200:
+                hourly = r.json().get("hourly") or {}
+                _WX_API_MEM_CACHE[cache_key] = hourly
+            else:
+                _WX_API_MEM_CACHE[cache_key] = {}
+                return ""
+        except Exception:
+            _WX_API_MEM_CACHE[cache_key] = {}
+            return ""
+    times = hourly.get("time") or []
+    if target_hour not in times:
+        return ""
+    i = times.index(target_hour)
+    try:
+        temp = round(float((hourly.get("temperature_2m") or [0])[i]))
+        wcode = int((hourly.get("weather_code") or [0])[i])
+        rain_p = int((hourly.get("precipitation_probability") or [0])[i] or 0)
+        precip = float((hourly.get("precipitation") or [0.0])[i] or 0.0)
+        wind = round(float((hourly.get("wind_speed_10m") or [0])[i] or 0))
+    except Exception:
+        return ""
+
+    emoji, ko_w, en_w = _wmo_weather_label(wcode)
+    is_wet = (precip >= 0.4) or (rain_p >= 60) or (wcode in (51, 53, 55, 61, 63, 65, 80, 81, 82, 95, 96, 99))
+    ko_parts = [f"{emoji} {temp}°C", f"{ko_w} {rain_p}%" if rain_p >= 30 else ko_w]
+    en_parts = [f"{emoji} {temp}°C", f"{en_w} {rain_p}%" if rain_p >= 30 else en_w]
+    if wind >= 22:
+        ko_parts.append(f"강풍 {wind}km/h")
+        en_parts.append(f"Wind {wind}km/h")
+    if is_turf:
+        ko_parts.append("인조잔디")
+        en_parts.append("Artificial Turf")
+    elif is_wet:
+        ko_parts.append("젖은 잔디")
+        en_parts.append("Wet Pitch")
+    return f"{' · '.join(ko_parts)}<<EN>>{' · '.join(en_parts)}"
 
 def _build_quant_tactical_issue(
     home_team: str,
@@ -2003,7 +2247,7 @@ def run_team_issue_sync() -> int:
                 batch_updates.append({"range": f"AP{idx}", "values": [[wait_msg]]})
                 updated_issues += 1
             continue
-        if curr_ap and re.search(r"선발확정:\s*[가-힣]", curr_ap) and "FIFA" not in curr_ap and "PPDA" not in curr_ap:
+        if curr_ap and re.search(r"선발확정:\s*[가-힣]", curr_ap) and "Confirmed XI:" in curr_ap and "FIFA" not in curr_ap and "PPDA" not in curr_ap:
             continue
         within_48h_rows.append((idx, league, home_team, away_team, slug, curr_ap, kdt, hrs_to_ko))
 
@@ -2013,6 +2257,7 @@ def run_team_issue_sync() -> int:
     # 1-a: ESPN 무료 공식 라인업/부상 조회 + 단계별 캐시 확인 (48h / 24h / 5h)
     for idx, league, home_team, away_team, slug, curr_ap, kdt, hrs_to_ko in within_48h_rows:
         h_ext, a_ext = "", ""
+        h_xi_pair, a_xi_pair = ("", ""), ("", "")
         matched_eid = ""
         for (s_key, hn, an), eid in espn_event_map.items():
             if s_key == slug and _teams_match(home_team, [hn]) and _teams_match(away_team, [an]):
@@ -2020,7 +2265,7 @@ def run_team_issue_sync() -> int:
                 break
 
         if matched_eid:
-            h_ext, a_ext = _extract_espn_event_issues(slug, matched_eid, home_team, away_team)
+            h_ext, a_ext, h_xi_pair, a_xi_pair = _extract_espn_event_issues(slug, matched_eid, home_team, away_team)
 
         stage = _get_issue_stage(kdt, now)
         cache_key = f"{home_team}__{away_team}__{kdt.strftime('%Y%m%d') if kdt else 'na'}"
@@ -2039,6 +2284,8 @@ def run_team_issue_sync() -> int:
             "curr_ap": curr_ap,
             "h_ext": h_ext,
             "a_ext": a_ext,
+            "h_xi_pair": h_xi_pair,
+            "a_xi_pair": a_xi_pair,
             "ai_h": ai_h,
             "ai_a": ai_a,
             "cache_key": cache_key,
@@ -2279,6 +2526,13 @@ def run_team_issue_sync() -> int:
                 a_ext = f"{a_ext} / {prev_a_non_lineup}"
         elif not _has_real_issue_text(a_ext) and prev_a:
             a_ext = prev_a
+
+        h_xi_ko, h_xi_en = item.get("h_xi_pair") or ("", "")
+        a_xi_ko, a_xi_en = item.get("a_xi_pair") or ("", "")
+        if h_xi_ko or h_xi_en:
+            h_ext = _append_bilingual_lineup(h_ext, h_xi_ko, h_xi_en)
+        if a_xi_ko or a_xi_en:
+            a_ext = _append_bilingual_lineup(a_ext, a_xi_ko, a_xi_en)
 
         issue_text = _build_quant_tactical_issue(
             item["home"], item["away"], h_stats, a_stats, h_ext, a_ext, hours_to_ko=item["hrs_to_ko"]
