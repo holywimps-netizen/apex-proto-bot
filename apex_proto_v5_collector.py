@@ -756,26 +756,6 @@ def run_sheet_sync_scan() -> int:
         })
         updated_count += 1
 
-    # ★ 킥오프 5일(120h) 이내 예정 경기 무료 Open-Meteo 날씨·잔디 상태 수집 -> AQ열(Row 2+) 저장
-    wx_updated = 0
-    for idx, league, home_team, away_team, slug, curr_ap, kdt in upcoming_rows:
-        if not kdt:
-            continue
-        hrs_wx = (kdt - now).total_seconds() / 3600.0
-        if not (-0.5 <= hrs_wx <= 120.0):
-            continue
-        row_data = all_rows[idx - 1] if (idx - 1) < len(all_rows) else []
-        curr_aq = row_data[42].strip() if len(row_data) > 42 else ""
-        # 48시간 초과 경기는 이미 날씨가 있으면 재조회 스킵, 48시간 이내는 최신 예보로 갱신
-        if curr_aq and hrs_wx > 48.0:
-            continue
-        wx_str = _fetch_kickoff_weather_bilingual(home_team, kdt)
-        if wx_str and wx_str != curr_aq:
-            batch_updates.append({"range": f"AQ{idx}", "values": [[wx_str]]})
-            wx_updated += 1
-    if wx_updated > 0:
-        print(f"🌤️ [경기 날씨·잔디 동기화] 총 {wx_updated}개 경기의 킥오프 예보를 시트 AQ열에 기록했습니다!")
-
     if batch_updates and not DRY_RUN:
         chunk_size = 60
         for i in range(0, len(batch_updates), chunk_size):
@@ -1111,16 +1091,16 @@ def _translate_issue_reason(raw_reason: str) -> str:
     return "결장/체크"
 
 
-def _extract_espn_event_issues(slug: str, event_id: str, home_team: str, away_team: str) -> Tuple[str, str]:
+def _extract_espn_event_issues(slug: str, event_id: str, home_team: str, away_team: str) -> Tuple[str, str, Tuple[str, str], Tuple[str, str]]:
     """ESPN 경기 상세(summary) API에서 양 팀 부상·결장·징계·선발/주요 이슈 추출"""
     if not slug or not event_id:
-        return "", ""
+        return "", "", ("", ""), ("", "")
     url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/summary?event={event_id}"
     h_items, a_items = [], []
     try:
         resp = requests.get(url, timeout=7)
         if resp.status_code != 200:
-            return "", ""
+            return "", "", ("", ""), ("", "")
         data = resp.json()
 
         # 1) injuries / suspensions 섹션 스캔
@@ -2564,6 +2544,26 @@ def run_team_issue_sync() -> int:
             ws.update(range_name="AS1", values=[[f"STAGE_CACHE::{json.dumps(sheet_stage_map, ensure_ascii=False)}"]], value_input_option="RAW")
         except Exception as e:
             print(f"[단계 캐시 AS1 저장 경고] {e}")
+
+    # ★ 킥오프 5일(120h) 이내 예정 경기 무료 Open-Meteo 날씨·잔디 상태 수집 -> AQ열(Row 2+) 저장
+    wx_updated = 0
+    for idx, league, home_team, away_team, slug, curr_ap, kdt in upcoming_rows:
+        if not kdt:
+            continue
+        hrs_wx = (kdt - now).total_seconds() / 3600.0
+        if not (-0.5 <= hrs_wx <= 120.0):
+            continue
+        row_data = all_rows[idx - 1] if (idx - 1) < len(all_rows) else []
+        curr_aq = row_data[42].strip() if len(row_data) > 42 else ""
+        # 48시간 초과 경기는 이미 날씨가 있으면 재조회 스킵, 48시간 이내는 최신 예보로 갱신
+        if curr_aq and hrs_wx > 48.0:
+            continue
+        wx_str = _fetch_kickoff_weather_bilingual(home_team, kdt)
+        if wx_str and wx_str != curr_aq:
+            batch_updates.append({"range": f"AQ{idx}", "values": [[wx_str]]})
+            wx_updated += 1
+    if wx_updated > 0:
+        print(f"🌤️ [경기 날씨·잔디 동기화] 총 {wx_updated}개 경기의 킥오프 예보를 시트 AQ열에 기록했습니다!")
 
     if batch_updates and not DRY_RUN:
         chunk_size = 60
