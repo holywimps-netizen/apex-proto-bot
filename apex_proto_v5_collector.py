@@ -900,6 +900,182 @@ def _format_espn_clock(status_obj: Dict[str, Any]) -> str:
         return f"연장 후반 {raw_clock}"
     return raw_clock
 
+def _extract_espn_soccer_boxscore(
+    comp: Dict[str, Any],
+    h_comp: Dict[str, Any],
+    a_comp: Dict[str, Any],
+    h_score: str,
+    a_score: str,
+    is_final: bool,
+) -> str:
+    """ESPN 축구 scoreboard competition에서 전반/후반/연장/승부차기 득점(BS:h1-a1,h2-a2[,etH-etA[,pkH-pkA]]) 추출."""
+    try:
+        sh = int(str(h_score).strip())
+        sa = int(str(a_score).strip())
+    except Exception:
+        return ""
+
+    status = comp.get("status") or {}
+    try:
+        period = int(status.get("period") or 0)
+    except Exception:
+        period = 0
+
+    h_ids = {str(h_comp.get("id") or "").strip(), str((h_comp.get("team") or {}).get("id") or "").strip()} - {""}
+    a_ids = {str(a_comp.get("id") or "").strip(), str((a_comp.get("team") or {}).get("id") or "").strip()} - {""}
+    details = comp.get("details") if isinstance(comp.get("details"), list) else []
+
+    # 승부차기(PK) 점수 추출: competitor.shootoutScore 우선, 없으면 details의 shootout 득점 집계
+    pk_h = pk_a = None
+    if h_comp.get("shootoutScore") is not None and a_comp.get("shootoutScore") is not None:
+        try:
+            pk_h = int(str(h_comp.get("shootoutScore")).strip())
+            pk_a = int(str(a_comp.get("shootoutScore")).strip())
+        except Exception:
+            pk_h = pk_a = None
+    if pk_h is None and details:
+        so_seen = False
+        so_h = so_a = 0
+        for d in details:
+            if not isinstance(d, dict) or not d.get("shootout"):
+                continue
+            so_seen = True
+            if bool(d.get("scoringPlay")):
+                tid = str((d.get("team") or {}).get("id") or "").strip()
+                if tid in h_ids:
+                    so_h += 1
+                elif tid in a_ids:
+                    so_a += 1
+        if so_seen:
+            pk_h, pk_a = so_h, so_a
+
+    def _fmt(h1: int, a1: int, h2=None, a2=None, et_h=None, et_a=None) -> str:
+        if h2 is None or a2 is None:
+            return f"BS:{h1}-{a1}"
+        if pk_h is not None and pk_a is not None:
+            et_seg = f"{et_h}-{et_a}" if (et_h is not None and et_a is not None) else "-"
+            return f"BS:{h1}-{a1},{h2}-{a2},{et_seg},{pk_h}-{pk_a}"
+        if et_h is not None and et_a is not None:
+            return f"BS:{h1}-{a1},{h2}-{a2},{et_h}-{et_a}"
+        return f"BS:{h1}-{a1},{h2}-{a2}"
+
+    # 1) competitor.linescores가 정상 제공되는 경우 우선 사용
+    def _parse_ls(cobj: Dict[str, Any]):
+        ls = cobj.get("linescores")
+        if not isinstance(ls, list) or not ls:
+            return None
+        vals = []
+        for item in ls:
+            if not isinstance(item, dict):
+                continue
+            v = item.get("value")
+            if v is None:
+                v = item.get("displayValue")
+            try:
+                vals.append(int(round(float(v))))
+            except Exception:
+                return None
+        return vals if vals else None
+
+    h_ls = _parse_ls(h_comp)
+    a_ls = _parse_ls(a_comp)
+    if h_ls and a_ls and sum(h_ls) == sh and sum(a_ls) == sa:
+        h1, a1 = h_ls[0], a_ls[0]
+        if len(h_ls) == 1 and len(a_ls) == 1 and not is_final and period <= 1:
+            return _fmt(h1, a1)
+        h2 = h_ls[1] if len(h_ls) > 1 else 0
+        a2 = a_ls[1] if len(a_ls) > 1 else 0
+        if len(h_ls) > 2 or len(a_ls) > 2 or period >= 3:
+            et_h = sum(h_ls[2:]) if len(h_ls) > 2 else 0
+            et_a = sum(a_ls[2:]) if len(a_ls) > 2 else 0
+            return _fmt(h1, a1, h2, a2, et_h, et_a)
+        return _fmt(h1, a1, h2, a2)
+
+    # 2) 전반 진행 중이면 현재 스코어 전체가 곧 전반 득점
+    if not is_final and period <= 1:
+        return _fmt(sh, sa)
+
+    # 3) 0:0 무득점은 details 없이도 확정 가능
+    if sh == 0 and sa == 0:
+        if period >= 3:
+            return _fmt(0, 0, 0, 0, 0, 0)
+        return _fmt(0, 0, 0, 0)
+
+    # 4) ESPN soccer scoreboard의 comp.details 득점 이벤트로 전반/후반/연장 집계
+    if not details:
+        return ""
+
+    h1 = a1 = h2 = a2 = et_h = et_a = 0
+    has_et = period >= 3
+    matched_goals = 0
+
+    for d in details:
+        if not isinstance(d, dict):
+            continue
+        if d.get("shootout"):
+            continue
+        is_scoring = bool(d.get("scoringPlay"))
+        if not is_scoring:
+            t_txt = str((d.get("type") or {}).get("text") or "").lower()
+            if ("goal" in t_txt or "penalty - scored" in t_txt) and "missed" not in t_txt and "saved" not in t_txt:
+                is_scoring = True
+        if not is_scoring:
+            continue
+
+        tid = str((d.get("team") or {}).get("id") or "").strip()
+        is_home_goal = tid in h_ids
+        is_away_goal = tid in a_ids
+        if not is_home_goal and not is_away_goal:
+            continue
+
+        clk = d.get("clock") or {}
+        disp = str(clk.get("displayValue") or "").strip()
+        base_min = None
+        m_min = re.match(r"^(\d+)", disp)
+        if m_min:
+            base_min = int(m_min.group(1))
+        elif clk.get("value") is not None:
+            try:
+                sec = float(clk.get("value"))
+                base_min = max(1, int((sec + 59) // 60))
+            except Exception:
+                base_min = None
+
+        if base_min is None:
+            continue
+
+        matched_goals += 1
+        if base_min <= 45:
+            if is_home_goal:
+                h1 += 1
+            else:
+                a1 += 1
+        elif base_min <= 90:
+            if is_home_goal:
+                h2 += 1
+            else:
+                a2 += 1
+        else:
+            has_et = True
+            if is_home_goal:
+                et_h += 1
+            else:
+                et_a += 1
+
+    if matched_goals == 0:
+        return ""
+
+    if not is_final and not has_et and h1 <= sh and a1 <= sa:
+        h2 = sh - h1
+        a2 = sa - a1
+
+    if (h1 + h2 + et_h) != sh or (a1 + a2 + et_a) != sa:
+        return ""
+
+    if has_et:
+        return _fmt(h1, a1, h2, a2, et_h, et_a)
+    return _fmt(h1, a1, h2, a2)
+
 def run_free_score_sync() -> int:
     """킥오프가 지난 미완료 경기의 실시간/종료 스코어를 무료 ESPN API로 수집해 AO열(41열)에 기록"""
     try:
@@ -929,7 +1105,7 @@ def run_free_score_sync() -> int:
         away_team = row[4].strip()
         curr_ao = row[40].strip() if len(row) > 40 else ""
 
-        if not match_id or not kickoff_str or curr_ao.startswith("FINAL|"):
+        if not match_id or not kickoff_str or (curr_ao.startswith("FINAL|") and "|BS:" in curr_ao):
             continue
 
         kdt = _parse_kst_dt(kickoff_str)
@@ -1029,11 +1205,15 @@ def run_free_score_sync() -> int:
                 h_score = str(h_comp.get("score", "0")).strip()
                 a_score = str(a_comp.get("score", "0")).strip()
                 prefix = "FINAL" if (completed or state == "post") else "LIVE"
+                bs_tag = _extract_espn_soccer_boxscore(comp, h_comp, a_comp, h_score, a_score, prefix == "FINAL")
                 if prefix == "LIVE":
                     clock_str = _format_espn_clock(comp.get("status", {}))
-                    new_val = f"LIVE|{h_score}:{a_score}|{clock_str}" if clock_str else f"LIVE|{h_score}:{a_score}"
+                    if bs_tag:
+                        new_val = f"LIVE|{h_score}:{a_score}|{clock_str}|{bs_tag}"
+                    else:
+                        new_val = f"LIVE|{h_score}:{a_score}|{clock_str}" if clock_str else f"LIVE|{h_score}:{a_score}"
                 else:
-                    new_val = f"FINAL|{h_score}:{a_score}"
+                    new_val = f"FINAL|{h_score}:{a_score}|{bs_tag}" if bs_tag else f"FINAL|{h_score}:{a_score}"
 
                 if new_val != t["curr_ao"]:
                     batch_updates.append({
