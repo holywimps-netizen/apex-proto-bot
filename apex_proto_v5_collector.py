@@ -1560,9 +1560,106 @@ CLUB_STADIUM_COORDS: Dict[str, Tuple[float, float, bool]] = {
     "FC Twente": (52.2367, 6.8375, False), "Anderlecht": (50.8342, 4.2983, False),
     "Union Saint-Gilloise": (50.8183, 4.3292, False), "Midtjylland": (56.1167, 8.9519, False),
     "FC Copenhagen": (55.7028, 12.5722, False), "Malmo FF": (55.5836, 12.9875, False),
+    # Additional UCL / UEL / UECL / European clubs
+    "Slovan Bratislava": (48.1636, 17.1367, False), "SK Slovan Bratislava": (48.1636, 17.1367, False),
+    "Ludogorets": (43.5333, 26.5269, False), "Ludogorets Razgrad": (43.5333, 26.5269, False),
+    "Ferencvaros": (47.4753, 19.0958, False), "Ferencvarosi TC": (47.4753, 19.0958, False),
+    "FCSB": (44.4372, 26.1525, False), "Steaua Bucharest": (44.4372, 26.1525, False),
+    "Braga": (41.5624, -8.4310, False), "SC Braga": (41.5624, -8.4310, False),
+    "Vitoria Guimaraes": (41.4458, -8.3011, False), "Viktoria Plzen": (49.7533, 13.3858, False),
+    "Maccabi Tel Aviv": (32.0519, 34.7614, False), "Maccabi Haifa": (32.7831, 34.9652, False),
+    "Rigas FS": (56.9589, 24.1156, False), "RFS": (56.9589, 24.1156, False),
+    "Elfsborg": (57.7356, 12.9350, True), "IF Elfsborg": (57.7356, 12.9350, True),
+    "Genk": (51.0050, 5.5333, False), "KRC Genk": (51.0050, 5.5333, False),
+    "Gent": (51.0161, 3.7339, False), "KAA Gent": (51.0161, 3.7339, False),
+    "Rapid Vienna": (48.1981, 16.2653, False), "SK Rapid": (48.1981, 16.2653, False),
+    "LASK": (48.2931, 14.2764, False), "Austria Vienna": (48.1625, 16.3872, False),
+    "Legia Warsaw": (52.2214, 21.0411, False), "Lech Poznan": (52.3976, 16.8580, False),
+    "Jagiellonia": (53.1058, 23.1492, False), "Rakow": (50.7772, 19.1603, False),
+    "APOEL": (35.1144, 33.3628, False), "Omonia": (35.1144, 33.3628, False),
+    "Pafos": (34.7667, 32.4333, False), "AEK Larnaca": (34.9167, 33.6167, False),
+    "Basel": (47.5417, 7.6200, False), "FC Basel": (47.5417, 7.6200, False),
+    "Zurich": (47.3828, 8.5044, False), "Servette": (46.1778, 6.1275, False),
+    "Lugano": (46.0225, 8.9606, False), "St. Gallen": (47.4083, 9.3103, False),
+    "Partizan": (44.7886, 20.4592, False), "Hajduk Split": (43.5194, 16.4317, False),
+    "Rijeka": (45.3400, 14.4067, False), "Olimpija Ljubljana": (46.0806, 14.5244, False),
+    "Celje": (46.2458, 15.2694, False), "Maribor": (46.5625, 15.6406, False),
+    "Djurgarden": (59.2911, 18.0844, True), "Hacken": (57.7192, 11.9306, True),
+    "Rosenborg": (63.4125, 10.4050, False), "Brann": (60.3669, 5.3578, False),
+    "Brondby": (55.6489, 12.4183, False), "Nordsjaelland": (55.8156, 12.3522, True),
+    "Aarhus": (56.1319, 10.1964, False), "HJK Helsinki": (60.1875, 24.9225, True),
+    "Shamrock Rovers": (53.2836, -6.3736, False), "Hearts": (55.9392, -3.2322, False),
+    "Aberdeen": (57.1592, -2.0889, False), "Hibernian": (55.9617, -3.1656, False),
+    "Trabzonspor": (40.9964, 39.6478, False), "Basaksehir": (41.1228, 28.8086, False),
+    "Samsunspor": (41.2278, 36.4578, False), "Go Ahead Eagles": (52.2603, 6.1728, False),
+    "Utrecht": (52.0783, 5.1458, False), "Sheriff Tiraspol": (46.8381, 29.5569, False),
+    "Astana": (51.1083, 71.4025, True), "Kairat": (43.2383, 76.9244, False),
+    "Zrinjski": (43.3469, 17.8003, False), "Borac Banja Luka": (44.7756, 17.1997, False),
+    "CSKA Sofia": (42.6844, 23.3397, False), "Levski Sofia": (42.7058, 23.3578, False),
+    "CFR Cluj": (46.7794, 23.5772, False), "Universitatea Craiova": (44.3139, 23.7844, False),
+    "Aris": (40.6003, 22.9694, False), "Sheriff": (46.8381, 29.5569, False),
+    # Major National Teams (A매치)
+    "South Korea": (37.5683, 126.8972, False), "Japan": (35.6778, 139.7145, False),
+    "Spain": (40.4531, -3.6883, False), "France": (48.9245, 2.3601, False),
+    "England": (51.5560, -0.2795, False), "Germany": (48.2188, 11.6247, False),
+    "Italy": (41.9341, 12.4547, False), "Portugal": (38.7527, -9.1847, False),
+    "Netherlands": (52.3144, 4.9419, False), "Belgium": (50.8957, 4.3341, False),
+    "Brazil": (-22.9121, -43.2302, False), "Argentina": (-34.5453, -58.4498, False),
+    "USA": (39.0997, -94.5786, False), "Mexico": (19.3029, -99.1505, False),
 }
 
 _WX_API_MEM_CACHE: Dict[str, Any] = {}
+
+
+_GEO_COORD_MEM_CACHE: Dict[str, Optional[Tuple[float, float, bool]]] = {}
+_CLUB_NOISE_WORDS = {
+    "fc", "cf", "sc", "fk", "sk", "ac", "as", "ssc", "cd", "rcd", "ud", "ca", "us", "ss",
+    "sv", "tsg", "vfb", "vfl", "rb", "fsv", "bsc", "afc", "rc", "ogc", "aj", "stade",
+    "real", "atletico", "athletic", "sporting", "club", "united", "city", "town", "rovers",
+    "wanderers", "albion", "hotspur", "dynamo", "dinamo", "sparta", "slavia", "slovan",
+    "viktoria", "maccabi", "hapoel", "lokomotiv", "cska", "rapid", "austria", "sturm",
+    "union", "olympiacos", "olympique", "red", "star", "borussia", "eintracht", "werder",
+    "inter", "internazionale", "juventus", "atalanta", "bayer", "sheriff", "nk", "gnk",
+    "hnk", "krc", "kaa", "rsc", "if", "bk", "ik", "aik", "hjk", "paok", "aek", "fcsb",
+}
+
+
+def _geocode_team_city_free(team_name: str) -> Optional[Tuple[float, float, bool]]:
+    """정적 테이블에 없는 중소·신규 클럽도 무료 Open-Meteo Geocoding API로 도시 좌표 자동 검색"""
+    key = str(team_name or "").strip().lower()
+    if not key:
+        return None
+    if key in _GEO_COORD_MEM_CACHE:
+        return _GEO_COORD_MEM_CACHE[key]
+
+    tokens = [t for t in re.split(r"[\s\-/.]+", team_name.strip()) if t and not t.isdigit()]
+    city_tokens = [t for t in tokens if t.lower() not in _CLUB_NOISE_WORDS and len(t) >= 3]
+    candidates: List[str] = []
+    if city_tokens:
+        candidates.append(" ".join(city_tokens))
+        if len(city_tokens) > 1:
+            candidates.append(city_tokens[-1])
+            candidates.append(city_tokens[0])
+    if team_name.strip() not in candidates:
+        candidates.append(team_name.strip())
+
+    for q in candidates[:3]:
+        try:
+            url = f"https://geocoding-api.open-meteo.com/v1/search?name={requests.utils.quote(q)}&count=1&language=en&format=json"
+            r = requests.get(url, timeout=6)
+            if r.status_code == 200:
+                results = r.json().get("results") or []
+                if results:
+                    lat = float(results[0]["latitude"])
+                    lon = float(results[0]["longitude"])
+                    res = (lat, lon, False)
+                    _GEO_COORD_MEM_CACHE[key] = res
+                    return res
+        except Exception:
+            continue
+
+    _GEO_COORD_MEM_CACHE[key] = None
+    return None
 
 
 def _lookup_stadium_coords(home_team: str) -> Optional[Tuple[float, float, bool]]:
@@ -1573,7 +1670,7 @@ def _lookup_stadium_coords(home_team: str) -> Optional[Tuple[float, float, bool]
     for k, v in CLUB_STADIUM_COORDS.items():
         if k.lower() == low or k.lower() in low or low in k.lower():
             return v
-    return None
+    return _geocode_team_city_free(clean)
 
 
 def _wmo_weather_label(code: int) -> Tuple[str, str, str]:
