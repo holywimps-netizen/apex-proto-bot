@@ -3458,6 +3458,61 @@ def run_soccer_odds_sync() -> int:
     return len(new_rows) + (len(updates) // 2)
 
 
+def _decide_nba_odds_fetch(
+    events: List[Dict[str, Any]],
+    last_fetch_str: str,
+    now_kst: datetime,
+    imminent_window_h: float = 12.0,
+    active_window_h: float = 36.0,
+    imminent_cooldown_h: float = 3.5,
+    normal_cooldown_h: float = 16.0,
+) -> Tuple[bool, str, Optional[float]]:
+    """NBA 예정 경기 임박도 기반 가변 배당 수집 판정 (월 500크레딧 안전 방어):
+    - 12시간 이내 임박 경기 있음: 3.5시간 간격 집중 갱신
+    - 12~36시간 이내 예정 경기 있음: 16시간 간격 갱신
+    - 36시간 이내 예정 경기 없음(휴식일·오프시즌): 스킵 (0크레딧)
+    """
+    min_hrs: Optional[float] = None
+    for ev in events:
+        comp = (ev.get("competitions") or [{}])[0]
+        st_type = (comp.get("status") or {}).get("type") or {}
+        if str(st_type.get("state") or "pre") != "pre":
+            continue
+        date_raw = str(ev.get("date") or "").strip()
+        if not date_raw:
+            continue
+        try:
+            utc_dt = datetime.fromisoformat(date_raw.replace("Z", "+00:00"))
+            kick_kst = utc_dt.astimezone(KST_TZ).replace(tzinfo=None)
+        except Exception:
+            continue
+        if kick_kst <= now_kst:
+            continue
+        hrs = (kick_kst - now_kst).total_seconds() / 3600.0
+        if min_hrs is None or hrs < min_hrs:
+            min_hrs = hrs
+
+    if min_hrs is None or min_hrs > active_window_h:
+        return False, "36h내 예정 경기 없음(스킵)", min_hrs
+
+    elapsed_h = 9999.0
+    if last_fetch_str:
+        try:
+            last_dt = datetime.strptime(last_fetch_str.strip(), "%Y-%m-%d %H:%M")
+            elapsed_h = (now_kst - last_dt).total_seconds() / 3600.0
+        except Exception:
+            elapsed_h = 9999.0
+
+    if min_hrs <= imminent_window_h:
+        if elapsed_h >= imminent_cooldown_h:
+            return True, f"임박({min_hrs:.1f}h전·{imminent_cooldown_h}h주기)", min_hrs
+        return False, f"임박 쿨타임 대기({elapsed_h:.1f}h/{imminent_cooldown_h}h)", min_hrs
+
+    if elapsed_h >= normal_cooldown_h:
+        return True, f"36h내({min_hrs:.1f}h전·{normal_cooldown_h:.0f}h주기)", min_hrs
+    return False, f"36h내 쿨타임 대기({elapsed_h:.1f}h/{normal_cooldown_h:.0f}h)", min_hrs
+
+
 def run_nba_sync() -> int:
     """GitHub 봇 통합: ESPN NBA 일정/순위/백투백 + (선택) 피나클 NBA 배당 + Gemini 부상자 브리핑을 NBA 시트 탭에 동기화"""
     if not os.path.exists(SERVICE_ACCOUNT_FILE):
@@ -3518,18 +3573,20 @@ def run_nba_sync() -> int:
         except Exception:
             continue
 
-    # 3) (선택) NBA_ODDS_API_KEY가 있으면 6시간 쿨타임으로 피나클 배당·스프레드·언오버 수집
+    # 3) (선택) NBA_ODDS_API_KEY가 있으면 경기 임박도별 가변 주기(12h내 3.5h / 36h내 16h / 36h초과 스킵)로 피나클 배당 수집
     odds_map = {}
     if NBA_ODDS_API_KEY:
-        should_fetch_nba_odds = True
+        last_nba_odds_str = ""
         try:
             u1 = (ws.acell("U1").value or "").strip()
             if u1.startswith("NBA_ODDS::"):
-                last_dt = datetime.strptime(u1.split("::", 1)[1].strip(), "%Y-%m-%d %H:%M")
-                if (now_kst - last_dt).total_seconds() < 6 * 3600:
-                    should_fetch_nba_odds = False
+                last_nba_odds_str = u1.split("::", 1)[1].strip()
         except Exception:
             pass
+        should_fetch_nba_odds, nba_odds_reason, _nba_min_hrs = _decide_nba_odds_fetch(
+            events, last_nba_odds_str, now_kst
+        )
+        print(f"▶ [NBA 배당 판정] {'수집 실행' if should_fetch_nba_odds else '스킵'} — {nba_odds_reason}")
         if should_fetch_nba_odds:
             try:
                 orr = requests.get(
