@@ -1786,6 +1786,62 @@ CLUB_STADIUM_COORDS: Dict[str, Tuple[float, float, bool]] = {
     "Netherlands": (52.3144, 4.9419, False), "Belgium": (50.8957, 4.3341, False),
     "Brazil": (-22.9121, -43.2302, False), "Argentina": (-34.5453, -58.4498, False),
     "USA": (39.0997, -94.5786, False), "Mexico": (19.3029, -99.1505, False),
+    # 2025-27 Promoted / 2nd-Div Cup / Additional European Clubs
+    # Germany (Bundesliga / 2. Bundesliga / DFB-Pokal)
+    "Hamburger SV": (53.5871, 9.8986, False), "Hamburg": (53.5871, 9.8986, False), "HSV": (53.5871, 9.8986, False),
+    "FC Schalke 04": (51.5546, 7.0676, False), "Schalke 04": (51.5546, 7.0676, False),
+    "SV Elversberg": (49.3183, 7.1219, False), "Elversberg": (49.3183, 7.1219, False),
+    "VfL Bochum": (51.4899, 7.2365, False), "Bochum": (51.4899, 7.2365, False),
+    "Holstein Kiel": (54.3492, 10.1236, False),
+    "Hertha Berlin": (52.5147, 13.2395, False), "Hertha BSC": (52.5147, 13.2395, False),
+    "Hannover 96": (52.3600, 9.7311, False), "Fortuna Dusseldorf": (51.2617, 6.7331, False),
+    "1. FC Nurnberg": (49.4261, 11.1258, False), "1. FC Kaiserslautern": (49.4347, 7.7758, False),
+    "Karlsruher SC": (49.0200, 8.4131, False), "SC Paderborn": (51.7306, 8.7114, False),
+    "1. FC Magdeburg": (52.1250, 11.6708, False), "SV Darmstadt 98": (49.8578, 8.6725, False),
+    "Dynamo Dresden": (51.0408, 13.7481, False), "Arminia Bielefeld": (52.0319, 8.5169, False),
+    # Spain (La Liga / Segunda / Copa del Rey)
+    "Levante": (39.4947, -0.3642, False), "Real Oviedo": (43.3608, -5.8703, False),
+    "Racing Santander": (43.4764, -3.7933, False), "Almeria": (36.8400, -2.4353, False),
+    "Granada": (37.1531, -3.5958, False), "Cadiz": (36.5025, -6.2731, False),
+    "Malaga": (36.7336, -4.4264, False), "Sporting Gijon": (43.5361, -5.6372, False),
+    "Real Zaragoza": (41.6367, -0.9019, False), "Eibar": (43.1817, -2.4758, False),
+    "Tenerife": (28.4631, -16.2606, False), "Deportivo La Coruna": (43.3686, -8.4175, False),
+    "Mirandes": (42.6808, -2.9356, False),
+    # Italy (Serie A / Serie B / Coppa Italia)
+    "Pisa": (43.7253, 10.3950, False), "Cremonese": (45.1403, 10.0347, False),
+    "Venezia": (45.4278, 12.3636, False), "Spezia": (44.1014, 9.8086, False),
+    "Frosinone": (41.6347, 13.3219, False), "Salernitana": (40.6450, 14.8242, False),
+    "Palermo": (38.1528, 13.3422, False), "Bari": (41.0847, 16.8400, False),
+    "Sampdoria": (44.4165, 8.9525, False), "Brescia": (45.5706, 10.2372, False),
+    "Modena": (44.6536, 10.9239, False), "Cesena": (44.1408, 12.2619, False),
+    "Catanzaro": (38.9183, 16.5881, False), "Juve Stabia": (40.7039, 14.4878, False),
+    # France (Ligue 1 / Ligue 2 / Coupe de France)
+    "Metz": (49.1097, 6.1594, False), "FC Metz": (49.1097, 6.1594, False),
+    "Saint-Etienne": (45.4608, 4.3903, False), "AS Saint-Etienne": (45.4608, 4.3903, False),
+    "Montpellier": (43.6222, 3.8119, False), "Clermont": (45.8158, 3.1217, False),
+    "Troyes": (48.3075, 4.0983, False), "Le Mans": (47.9564, 0.2225, False),
+    "Dunkerque": (51.0369, 2.3842, False), "Guingamp": (48.5664, -3.1644, False),
+    "Caen": (49.1794, -0.3967, False), "Bastia": (42.6514, 9.4425, False),
+    "Ajaccio": (41.9308, 8.7769, False), "Bordeaux": (44.8975, -0.5614, False),
+    # England (EPL / Championship / FA & Carabao Cup)
+    "Sheffield United": (53.3703, -1.4708, False), "Coventry City": (52.4481, -1.4956, False),
+    "Middlesbrough": (54.5783, -1.2169, False), "West Brom": (52.5092, -1.9639, False),
+    "West Bromwich Albion": (52.5092, -1.9639, False), "Blackburn Rovers": (53.7286, -2.4892, False),
+    "Bristol City": (51.4400, -2.6203, False), "Norwich City": (52.6222, 1.3092, False),
+    "Watford": (51.6500, -0.4017, False), "Millwall": (51.4858, -0.0508, False),
+    "Swansea City": (51.6428, -3.9347, False), "Cardiff City": (51.4728, -3.2031, False),
+    "Stoke City": (52.9883, -2.1756, False), "Hull City": (53.7461, -0.3678, False),
+    "Preston North End": (53.7722, -2.6881, False), "Sheffield Wednesday": (53.4114, -1.5008, False),
+    "Queens Park Rangers": (51.5092, -0.2322, False), "Derby County": (52.9150, -1.4472, False),
+    "Portsmouth": (50.7964, -1.0639, False), "Oxford United": (51.7164, -1.2078, False),
+    "Plymouth Argyle": (50.3881, -4.1508, False), "Luton Town": (51.8842, -0.4317, False),
+    "Birmingham City": (52.4758, -1.8683, False), "Wrexham": (53.0519, -3.0036, False),
+    # Additional UCL / UEL / UECL clubs
+    "Omonoia FC": (35.1144, 33.3628, False), "Omonia Nicosia": (35.1144, 33.3628, False),
+    "NEC Nijmegen": (51.8225, 5.8364, False), "Lincoln Red Imps": (36.1319, -5.3497, False),
+    "Sint-Truidense": (50.8136, 5.1961, False), "Noah": (40.1719, 44.5258, False),
+    "OFI Crete": (35.3372, 25.1147, False), "Lillestrom": (59.9628, 11.0636, False),
+    "Hapoel Be'er Sheva": (31.2731, 34.7794, False),
 }
 
 _WX_API_MEM_CACHE: Dict[str, Any] = {}
@@ -1804,10 +1860,63 @@ _CLUB_NOISE_WORDS = {
 }
 
 
-def _geocode_team_city_free(team_name: str) -> Optional[Tuple[float, float, bool]]:
-    """정적 테이블에 없는 중소·신규 클럽도 무료 Open-Meteo Geocoding API로 도시 좌표 자동 검색"""
-    key = str(team_name or "").strip().lower()
-    if not key:
+_UEFA_COUNTRY_CODES = {
+    "GB", "ES", "DE", "IT", "FR", "MC", "PT", "NL", "BE", "TR", "GR", "CY",
+    "AT", "CH", "CZ", "SK", "PL", "DK", "SE", "NO", "FI", "IS", "IE", "HR",
+    "RS", "SI", "BA", "BG", "RO", "HU", "UA", "AZ", "KZ", "IL", "AM", "GE",
+    "MD", "GI", "LU", "MT", "LV", "LT", "EE", "AL", "MK", "ME", "XK", "FO",
+    "AD", "SM", "LI", "BY",
+}
+
+
+def _norm_stadium_key(name: str) -> str:
+    s = str(name or "").strip()
+    s = (s.replace("ø", "o").replace("Ø", "o").replace("ö", "o").replace("Ö", "o")
+          .replace("ä", "a").replace("Ä", "a").replace("æ", "a").replace("Æ", "a")
+          .replace("ü", "u").replace("Ü", "u").replace("ß", "ss").replace("ł", "l").replace("Ł", "l"))
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    s = re.sub(r"[^a-z0-9 ]", " ", s.lower())
+    s = re.sub(r"\s+", " ", s).strip()
+    s = re.sub(r"\bomonoia\b", "omonia", s)
+    s = re.sub(r"\bmunchen\b", "munich", s)
+    s = re.sub(r"\bkobenhavn\b", "copenhagen", s)
+    s = re.sub(r"\bolympiakos\b", "olympiacos", s)
+    return s
+
+
+_NORM_CLUB_STADIUM_COORDS: Dict[str, Tuple[float, float, bool]] = {
+    _norm_stadium_key(k): v for k, v in CLUB_STADIUM_COORDS.items()
+}
+
+
+def _allowed_countries_for_league(league: str = "", slug: str = "") -> Optional[set]:
+    s = f"{league or ''} {slug or ''}".lower()
+    if any(k in s for k in ("ger.", "bundesliga", "dfb", "분데스리가")):
+        return {"DE"}
+    if any(k in s for k in ("eng.", "premier league", "epl", "fa cup", "efl", "carabao", "championship", "프리미어리그")):
+        return {"GB"}
+    if any(k in s for k in ("esp.", "la liga", "laliga", "copa del rey", "라리가")):
+        return {"ES"}
+    if any(k in s for k in ("ita.", "serie a", "serie b", "coppa italia", "세리에")):
+        return {"IT"}
+    if any(k in s for k in ("fra.", "ligue 1", "ligue 2", "coupe de france", "리그1", "리그 1")):
+        return {"FR", "MC"}
+    if any(k in s for k in ("uefa.", "champions", "europa", "conference", "챔피언스", "유로파", "컨퍼런스")):
+        return _UEFA_COUNTRY_CODES
+    return None
+
+
+def _geocode_team_city_free(
+    team_name: str,
+    league: str = "",
+    slug: str = "",
+) -> Optional[Tuple[float, float, bool]]:
+    """정적 테이블에 없는 중소·신규 클럽도 리그 국가 코드 필터 + 인구 우선으로 Open-Meteo 지오코딩 (타 대륙 오보 원천 차단)"""
+    allowed = _allowed_countries_for_league(league, slug)
+    scope_tag = ",".join(sorted(allowed)) if allowed else "GLOBAL"
+    key = f"{scope_tag}::{str(team_name or '').strip().lower()}"
+    if not str(team_name or "").strip():
         return None
     if key in _GEO_COORD_MEM_CACHE:
         return _GEO_COORD_MEM_CACHE[key]
@@ -1816,20 +1925,27 @@ def _geocode_team_city_free(team_name: str) -> Optional[Tuple[float, float, bool
     city_tokens = [t for t in tokens if t.lower() not in _CLUB_NOISE_WORDS and len(t) >= 3]
     candidates: List[str] = []
     if city_tokens:
-        candidates.append(" ".join(city_tokens))
+        joined = " ".join(city_tokens)
+        candidates.append(joined)
+        # 독일어 형용사형 지명(Hamburger -> Hamburg, Berliner -> Berlin 등) 보정
+        if len(city_tokens) == 1 and city_tokens[0].lower().endswith("er") and len(city_tokens[0]) >= 6:
+            candidates.append(city_tokens[0][:-2])
         if len(city_tokens) > 1:
             candidates.append(city_tokens[-1])
             candidates.append(city_tokens[0])
     if team_name.strip() not in candidates:
         candidates.append(team_name.strip())
 
-    for q in candidates[:3]:
+    for q in candidates[:4]:
         try:
-            url = f"https://geocoding-api.open-meteo.com/v1/search?name={requests.utils.quote(q)}&count=1&language=en&format=json"
+            url = f"https://geocoding-api.open-meteo.com/v1/search?name={requests.utils.quote(q)}&count=10&language=en&format=json"
             r = requests.get(url, timeout=6)
             if r.status_code == 200:
                 results = r.json().get("results") or []
+                if allowed:
+                    results = [x for x in results if str(x.get("country_code") or "").upper() in allowed]
                 if results:
+                    results.sort(key=lambda x: int(x.get("population") or 0), reverse=True)
                     lat = float(results[0]["latitude"])
                     lon = float(results[0]["longitude"])
                     res = (lat, lon, False)
@@ -1842,15 +1958,33 @@ def _geocode_team_city_free(team_name: str) -> Optional[Tuple[float, float, bool
     return None
 
 
-def _lookup_stadium_coords(home_team: str) -> Optional[Tuple[float, float, bool]]:
+def _lookup_stadium_coords(
+    home_team: str,
+    league: str = "",
+    slug: str = "",
+) -> Optional[Tuple[float, float, bool]]:
     clean = str(home_team or "").strip()
+    if not clean:
+        return None
     if clean in CLUB_STADIUM_COORDS:
         return CLUB_STADIUM_COORDS[clean]
-    low = clean.lower()
-    for k, v in CLUB_STADIUM_COORDS.items():
-        if k.lower() == low or k.lower() in low or low in k.lower():
-            return v
-    return _geocode_team_city_free(clean)
+    norm = _norm_stadium_key(clean)
+    if norm in _NORM_CLUB_STADIUM_COORDS:
+        return _NORM_CLUB_STADIUM_COORDS[norm]
+    # 단어 경계 일치(짧은 토큰 오매칭 방지: 4글자 이상 키만 허용)
+    padded = f" {norm} "
+    best_match = None
+    best_len = 0
+    for nk, v in _NORM_CLUB_STADIUM_COORDS.items():
+        if len(nk) < 4:
+            continue
+        if (f" {nk} " in padded) or (len(norm) >= 4 and f" {norm} " in f" {nk} "):
+            if len(nk) > best_len:
+                best_len = len(nk)
+                best_match = v
+    if best_match is not None:
+        return best_match
+    return _geocode_team_city_free(clean, league=league, slug=slug)
 
 
 def _wmo_weather_label(code: int) -> Tuple[str, str, str]:
@@ -1872,11 +2006,16 @@ def _wmo_weather_label(code: int) -> Tuple[str, str, str]:
     return ("🌤️", "구름", "Cloudy")
 
 
-def _fetch_kickoff_weather_bilingual(home_team: str, kdt: Optional[datetime]) -> str:
+def _fetch_kickoff_weather_bilingual(
+    home_team: str,
+    kdt: Optional[datetime],
+    league: str = "",
+    slug: str = "",
+) -> str:
     """Open-Meteo 무료 API로 킥오프 시각(KST 기준) 홈 구장 날씨·잔디 상태 한/영 생성 (비용 0원)"""
     if not kdt:
         return ""
-    coords = _lookup_stadium_coords(home_team)
+    coords = _lookup_stadium_coords(home_team, league=league, slug=slug)
     if not coords:
         return ""
     lat, lon, is_turf = coords
@@ -2835,7 +2974,7 @@ def run_team_issue_sync() -> int:
         # 48시간 초과 경기는 이미 날씨가 있으면 재조회 스킵, 48시간 이내는 최신 예보로 갱신
         if curr_aq and hrs_wx > 48.0:
             continue
-        wx_str = _fetch_kickoff_weather_bilingual(home_team, kdt)
+        wx_str = _fetch_kickoff_weather_bilingual(home_team, kdt, league=league, slug=slug)
         if wx_str and wx_str != curr_aq:
             batch_updates.append({"range": f"AQ{idx}", "values": [[wx_str]]})
             wx_updated += 1
