@@ -825,18 +825,37 @@ TEAM_ALIAS_MAP = {
     "1. fc koln": "cologne",
     "fc cologne": "cologne",
     "1. fc cologne": "cologne",
+    "hamburger sv": "hamburg",
+    "hamburg sv": "hamburg",
+    "hamburger": "hamburg",
+    "hsv": "hamburg",
+    "schalke 04": "schalke",
+    "fc schalke 04": "schalke",
+    "sv elversberg": "elversberg",
+    "heidenheim 1846": "heidenheim",
+    "hertha bsc": "hertha berlin",
+    "omonoia": "omonia",
+    "omonoia fc": "omonia",
+    "omonia nicosia": "omonia",
+    "ac omonia": "omonia",
 }
 
 
 def _norm_team(name: str) -> str:
     s = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode("ascii")
     s = s.lower().strip()
-    for prefix in ("fc ", "cf ", "ac ", "as ", "sc ", "ss ", "rc ", "us ", "vfb ", "vfl ", "fsv ", "tsg ", "1. "):
-        if s.startswith(prefix):
-            s = s[len(prefix):].strip()
-    for suffix in (" fc", " cf", " sc", " bc", " cfc"):
-        if s.endswith(suffix):
-            s = s[:-len(suffix)].strip()
+    s = re.sub(r"\bomonoia\b", "omonia", s)
+    changed = True
+    while changed:
+        changed = False
+        for prefix in ("1. ", "fc ", "cf ", "ac ", "as ", "sc ", "ss ", "rc ", "us ", "sv ", "fk ", "sk ", "nk ", "vfb ", "vfl ", "fsv ", "tsg ", "ogc ", "rcd ", "cd ", "ud ", "ca ", "aj ", "ssc "):
+            if s.startswith(prefix):
+                s = s[len(prefix):].strip()
+                changed = True
+        for suffix in (" fc", " cf", " sc", " bc", " cfc", " sv", " fk", " sk", " jk", " kv", " vv", " bsc", " osc", " sco"):
+            if s.endswith(suffix):
+                s = s[:-len(suffix)].strip()
+                changed = True
     return TEAM_ALIAS_MAP.get(s, s)
 
 
@@ -1335,7 +1354,7 @@ def _extract_espn_event_issues(slug: str, event_id: str, home_team: str, away_te
     return (" / ".join(h_items), " / ".join(a_items), h_xi_pair, a_xi_pair)
 
 
-TEAM_KO_SEARCH_MAP = {"Arsenal": "아스널", "Aston Villa": "아스톤 빌라", "Bournemouth": "본머스", "Brentford": "브렌트포드", "Brighton": "브라이튼", "Brighton and Hove Albion": "브라이튼", "Chelsea": "첼시", "Crystal Palace": "크리스탈 팰리스", "Everton": "에버턴", "Fulham": "풀럼", "Ipswich Town": "입스위치", "Leicester City": "레스터 시티", "Liverpool": "리버풀", "Manchester City": "맨체스터 시티", "Manchester United": "맨체스터 Utd", "Newcastle United": "뉴캐슬", "Nottingham Forest": "노팅엄", "Southampton": "사우샘프턴", "Tottenham": "토트넘", "Tottenham Hotspur": "토트넘", "West Ham": "웨스트햄", "West Ham United": "웨스트햄", "Wolverhampton": "울버햄튼", "Wolverhampton Wanderers": "울버햄튼", "Hull City": "헐 시티", "Sunderland": "선덜랜드", "Leeds United": "리즈 유나이티드", "Burnley": "번리", "Sheffield United": "셰필드", "Real Madrid": "레알 마드리드", "Barcelona": "바르셀로나", "Atlético Madrid": "AT 마드리드", "Atletico Madrid": "AT 마드리드", "Athletic Bilbao": "빌바오", "Athletic Club": "빌바오", "Real Betis": "레알 베티스", "Real Betis Balompié": "레알 베티스", "Real Sociedad": "소시에다드", "Villarreal": "비야레알", "Sevilla": "세비야", "Sevilla FC": "세비야", "Valencia": "발렌시아", "Girona": "지로나", "Celta Vigo": "셀타 비고", "Mallorca": "마요르카", "RCD Mallorca": "마요르카", "Osasuna": "오사수나", "CA Osasuna": "오사수나", "Rayo Vallecano": "라요", "Getafe": "헤타페", "Espanyol": "에스파뇰", "RCD Espanyol": "에스파뇰", "Alaves": "알라베스", "Deportivo Alavés": "알라베스", "Las Palmas": "라스팔마스", "Leganes": "레가네스", "CD Leganés": "레가네스", "Valladolid": "바야돌리드", "Real Valladolid": "바야돌리드", "Elche": "엘체", "Elche CF": "엘체", "Deportivo La Coruna": "데포르티보", "Deportivo La Coruña": "데포르티보", "Inter": "인터 밀란", "Inter Milan": "인터 밀란", "Internazionale": "인터 밀란", "AC Milan": "AC 밀란", "Juventus": "유벤투스", "Napoli": "나폴리", "SSC Napoli": "나폴리", "Atalanta": "아탈란타", "Atalanta BC": "아탈란타", "Roma": "AS 로마", "AS Roma": "AS 로마", "Lazio": "라치오", "SS Lazio": "라치오", "Fiorentina": "피오렌티나", "ACF Fiorentina": "피오렌티나", "Bologna": "볼로냐", "Bologna FC": "볼로냐", "Torino": "토리노", "Monza": "몬차", "Genoa": "제노아", "Genoa CFC": "제노아", "Udinese": "우디네세", "Cagliari": "칼리아리", "Empoli": "엠폴리", "Parma": "파르마", "Parma Calcio": "파르마", "Verona": "베로나", "Hellas Verona": "베로나", "Como": "코모", "Venezia": "베네치아", "Lecce": "레체", "Sassuolo": "사수올로", "US Sassuolo Calcio": "사수올로", "Salernitana": "살레르니타나", "Bayern Munich": "바이에른 뮌헨", "FC Bayern München": "바이에른 뮌헨", "Bayer Leverkusen": "레버쿠젠", "Borussia Dortmund": "도르트문트", "Dortmund": "도르트문트", "RB Leipzig": "라이프치히", "VfB Stuttgart": "슈투트가르트", "Stuttgart": "슈투트가르트", "Eintracht Frankfurt": "프랑크푸르트", "Frankfurt": "프랑크푸르트", "Hoffenheim": "호펜하임", "TSG Hoffenheim": "호펜하임", "SC Freiburg": "프라이부르크", "Freiburg": "프라이부르크", "Werder Bremen": "브레멘", "Bremen": "브레멘", "FC Augsburg": "아우크스부르크", "Augsburg": "아우크스부르크", "VfL Wolfsburg": "볼프스부르크", "Wolfsburg": "볼프스부르크", "Borussia Monchengladbach": "묀헨글라트바흐", "Mönchengladbach": "묀헨글라트바흐", "Union Berlin": "우니온 베를린", "Mainz 05": "마인츠", "1. FSV Mainz 05": "마인츠", "FC St. Pauli": "장크트파울리", "Holstein Kiel": "홀슈타인 킬", "VfL Bochum": "보훔", "Bochum": "보훔", "FC Heidenheim": "하이덴하임", "1. FC Köln": "쾰른", "FC Köln": "쾰른", "1. FC Koln": "쾰른", "FC Cologne": "쾰른", "Cologne": "쾰른", "San Marino": "산마리노", "Belarus": "벨라루스", "Paris Saint Germain": "파리 생제르맹", "Paris Saint-Germain": "파리 생제르맹", "Paris SG": "파리 생제르맹", "Monaco": "모나코", "AS Monaco": "모나코", "Marseille": "마르세유", "Olympique de Marseille": "마르세유", "Lille": "릴", "Lille OSC": "릴", "Lyon": "리옹", "Olympique Lyonnais": "리옹", "Nice": "니스", "OGC Nice": "니스", "Lens": "랑스", "RC Lens": "랑스", "Rennes": "스타드 렌", "Stade Rennais": "스타드 렌", "Reims": "랭스", "Stade de Reims": "랭스", "Toulouse": "툴루즈", "Strasbourg": "스트라스부르", "RC Strasbourg": "스트라스부르", "Montpellier": "몽펠리에", "Nantes": "낭트", "FC Nantes": "낭트", "Auxerre": "오세르", "AJ Auxerre": "오세르", "Angers": "앙제", "Saint-Etienne": "생테티엔", "Le Havre": "르아브르", "Brest": "브레스트", "Stade Brestois 29": "브레스트", "Lorient": "로리앙", "FC Lorient": "로리앙", "Troyes": "트루아", "Paris FC": "파리 FC", "Galatasaray": "갈라타사라이", "Fenerbahce": "페네르바체", "Besiktas": "베식타스", "Sporting CP": "스포르팅", "Sporting Lisbon": "스포르팅", "Benfica": "벤피카", "Porto": "포르투", "Ajax": "아약스", "PSV Eindhoven": "PSV", "PSV": "PSV", "Feyenoord": "페예노르트", "Celtic": "셀틱", "Rangers": "레인저스", "Shakhtar Donetsk": "샤흐타르", "Dynamo Kyiv": "디나모 키이우", "Club Brugge": "클럽 브뤼헤", "Red Star Belgrade": "츠르베나 즈베즈다", "Dinamo Zagreb": "디나모 자그레브", "Sparta Prague": "스파르타 프라하", "Slavia Prague": "슬라비아 프라하", "Young Boys": "영 보이스", "South Korea": "대한민국", "Korea Republic": "대한민국", "Japan": "일본", "Iran": "이란", "Australia": "호주", "Saudi Arabia": "사우디아라비아", "Uzbekistan": "우즈베키스탄", "Jordan": "요르단", "Iraq": "이라크", "China": "중국", "Qatar": "카타르", "UAE": "아랍에미리트", "Bahrain": "바레인", "Indonesia": "인도네시아", "Kuwait": "쿠웨이트", "Oman": "오만", "Palestine": "팔레스타인", "North Korea": "북한", "Spain": "스페인", "France": "프랑스", "England": "잉글랜드", "Germany": "독일", "Italy": "이탈리아", "Portugal": "포르투갈", "Netherlands": "네덜란드", "Belgium": "벨기에", "Croatia": "크로아티아", "Denmark": "덴마크", "Switzerland": "스위스", "Austria": "오스트리아", "Turkey": "튀르키예", "Türkiye": "튀르키예", "Ukraine": "우크라이나", "Serbia": "세르비아", "Sweden": "스웨덴", "Poland": "폴란드", "Czech Republic": "체코", "Czechia": "체코", "Norway": "노르웨이", "Scotland": "스코틀랜드", "Hungary": "헝가리", "Slovakia": "슬로바키아", "Greece": "그리스", "Romania": "루마니아", "Wales": "웨일스", "Republic of Ireland": "아일랜드", "Ireland": "아일랜드", "Finland": "핀란드", "Iceland": "아이슬란드", "Bosnia and Herzegovina": "보스니아", "Georgia": "조지아", "Albania": "알바니아", "Slovenia": "슬로베니아", "North Macedonia": "북마케도니아", "Montenegro": "몬테네그로", "Northern Ireland": "북아일랜드", "Israel": "이스라엘", "Bulgaria": "불가리아", "Armenia": "아르메니아", "Kosovo": "코소보", "Kazakhstan": "카자흐스탄", "Azerbaijan": "아제르바이잔", "Luxembourg": "룩셈부르크", "Cyprus": "키프로스", "Estonia": "에스토니아", "Latvia": "라트비아", "Lithuania": "리투아니아", "Argentina": "아르헨티나", "Brazil": "브라질", "Uruguay": "우루과이", "Colombia": "콜롬비아", "Chile": "칠레", "Ecuador": "에콰도르", "Paraguay": "파라과이", "Peru": "페루", "Venezuela": "베네수엘라", "USA": "미국", "United States": "미국", "Mexico": "멕시코", "Canada": "캐나다", "Morocco": "모로코", "Senegal": "세네갈", "Nigeria": "나이지리아", "Egypt": "이집트", "Algeria": "알제리", "Ivory Coast": "코트디부아르", "Cameroon": "카메룬", "Ghana": "가나", "Salzburg": "잘츠부르크", "Sturm Graz": "슈투름 그라츠", "Moldova": "몰도바", "Andorra": "안도라", "Gibraltar": "지브롤터", "Liechtenstein": "리히텐슈타인", "Faroe Islands": "페로 제도", "Bosnia & Herzegovina": "보스니아 헤르체고비나", "Bosnia-Herzegovina": "보스니아 헤르체고비나", "Malta": "몰타", "Macedonia": "북마케도니아", "Turkiye": "튀르키예", "Holland": "네덜란드", "Russia": "러시아", "United Arab Emirates": "아랍에미리트", "Thailand": "태국", "Vietnam": "베트남", "Bolivia": "볼리비아", "Costa Rica": "코스타리카", "Panama": "파나마", "Jamaica": "자메이카", "Tunisia": "튀니지", "Cote d'Ivoire": "코트디부아르", "South Africa": "남아프리카공화국", "New Zealand": "뉴질랜드"}
+TEAM_KO_SEARCH_MAP = {"Arsenal": "아스널", "Aston Villa": "아스톤 빌라", "Bournemouth": "본머스", "Brentford": "브렌트포드", "Brighton": "브라이튼", "Brighton and Hove Albion": "브라이튼", "Chelsea": "첼시", "Crystal Palace": "크리스탈 팰리스", "Everton": "에버턴", "Fulham": "풀럼", "Ipswich Town": "입스위치", "Leicester City": "레스터 시티", "Liverpool": "리버풀", "Manchester City": "맨체스터 시티", "Manchester United": "맨체스터 Utd", "Newcastle United": "뉴캐슬", "Nottingham Forest": "노팅엄", "Southampton": "사우샘프턴", "Tottenham": "토트넘", "Tottenham Hotspur": "토트넘", "West Ham": "웨스트햄", "West Ham United": "웨스트햄", "Wolverhampton": "울버햄튼", "Wolverhampton Wanderers": "울버햄튼", "Hull City": "헐 시티", "Sunderland": "선덜랜드", "Leeds United": "리즈 유나이티드", "Burnley": "번리", "Sheffield United": "셰필드", "Real Madrid": "레알 마드리드", "Barcelona": "바르셀로나", "Atlético Madrid": "AT 마드리드", "Atletico Madrid": "AT 마드리드", "Athletic Bilbao": "빌바오", "Athletic Club": "빌바오", "Real Betis": "레알 베티스", "Real Betis Balompié": "레알 베티스", "Real Sociedad": "소시에다드", "Villarreal": "비야레알", "Sevilla": "세비야", "Sevilla FC": "세비야", "Valencia": "발렌시아", "Girona": "지로나", "Celta Vigo": "셀타 비고", "Mallorca": "마요르카", "RCD Mallorca": "마요르카", "Osasuna": "오사수나", "CA Osasuna": "오사수나", "Rayo Vallecano": "라요", "Getafe": "헤타페", "Espanyol": "에스파뇰", "RCD Espanyol": "에스파뇰", "Alaves": "알라베스", "Deportivo Alavés": "알라베스", "Las Palmas": "라스팔마스", "Leganes": "레가네스", "CD Leganés": "레가네스", "Valladolid": "바야돌리드", "Real Valladolid": "바야돌리드", "Elche": "엘체", "Elche CF": "엘체", "Deportivo La Coruna": "데포르티보", "Deportivo La Coruña": "데포르티보", "Inter": "인터 밀란", "Inter Milan": "인터 밀란", "Internazionale": "인터 밀란", "AC Milan": "AC 밀란", "Juventus": "유벤투스", "Napoli": "나폴리", "SSC Napoli": "나폴리", "Atalanta": "아탈란타", "Atalanta BC": "아탈란타", "Roma": "AS 로마", "AS Roma": "AS 로마", "Lazio": "라치오", "SS Lazio": "라치오", "Fiorentina": "피오렌티나", "ACF Fiorentina": "피오렌티나", "Bologna": "볼로냐", "Bologna FC": "볼로냐", "Torino": "토리노", "Monza": "몬차", "Genoa": "제노아", "Genoa CFC": "제노아", "Udinese": "우디네세", "Cagliari": "칼리아리", "Empoli": "엠폴리", "Parma": "파르마", "Parma Calcio": "파르마", "Verona": "베로나", "Hellas Verona": "베로나", "Como": "코모", "Venezia": "베네치아", "Lecce": "레체", "Sassuolo": "사수올로", "US Sassuolo Calcio": "사수올로", "Salernitana": "살레르니타나", "Bayern Munich": "바이에른 뮌헨", "FC Bayern München": "바이에른 뮌헨", "Bayer Leverkusen": "레버쿠젠", "Borussia Dortmund": "도르트문트", "Dortmund": "도르트문트", "RB Leipzig": "라이프치히", "VfB Stuttgart": "슈투트가르트", "Stuttgart": "슈투트가르트", "Eintracht Frankfurt": "프랑크푸르트", "Frankfurt": "프랑크푸르트", "Hoffenheim": "호펜하임", "TSG Hoffenheim": "호펜하임", "SC Freiburg": "프라이부르크", "Freiburg": "프라이부르크", "Werder Bremen": "브레멘", "Bremen": "브레멘", "FC Augsburg": "아우크스부르크", "Augsburg": "아우크스부르크", "VfL Wolfsburg": "볼프스부르크", "Wolfsburg": "볼프스부르크", "Borussia Monchengladbach": "묀헨글라트바흐", "Mönchengladbach": "묀헨글라트바흐", "Union Berlin": "우니온 베를린", "Mainz 05": "마인츠", "1. FSV Mainz 05": "마인츠", "FC St. Pauli": "장크트파울리", "Hamburger SV": "함부르크", "Hamburg SV": "함부르크", "Hamburg": "함부르크", "FC Schalke 04": "샬케 04", "Schalke 04": "샬케 04", "SV Elversberg": "엘페르스베르크", "Omonoia FC": "오모니아", "Omonia": "오모니아", "Holstein Kiel": "홀슈타인 킬", "VfL Bochum": "보훔", "Bochum": "보훔", "FC Heidenheim": "하이덴하임", "1. FC Köln": "쾰른", "FC Köln": "쾰른", "1. FC Koln": "쾰른", "FC Cologne": "쾰른", "Cologne": "쾰른", "San Marino": "산마리노", "Belarus": "벨라루스", "Paris Saint Germain": "파리 생제르맹", "Paris Saint-Germain": "파리 생제르맹", "Paris SG": "파리 생제르맹", "Monaco": "모나코", "AS Monaco": "모나코", "Marseille": "마르세유", "Olympique de Marseille": "마르세유", "Lille": "릴", "Lille OSC": "릴", "Lyon": "리옹", "Olympique Lyonnais": "리옹", "Nice": "니스", "OGC Nice": "니스", "Lens": "랑스", "RC Lens": "랑스", "Rennes": "스타드 렌", "Stade Rennais": "스타드 렌", "Reims": "랭스", "Stade de Reims": "랭스", "Toulouse": "툴루즈", "Strasbourg": "스트라스부르", "RC Strasbourg": "스트라스부르", "Montpellier": "몽펠리에", "Nantes": "낭트", "FC Nantes": "낭트", "Auxerre": "오세르", "AJ Auxerre": "오세르", "Angers": "앙제", "Saint-Etienne": "생테티엔", "Le Havre": "르아브르", "Brest": "브레스트", "Stade Brestois 29": "브레스트", "Lorient": "로리앙", "FC Lorient": "로리앙", "Troyes": "트루아", "Paris FC": "파리 FC", "Galatasaray": "갈라타사라이", "Fenerbahce": "페네르바체", "Besiktas": "베식타스", "Sporting CP": "스포르팅", "Sporting Lisbon": "스포르팅", "Benfica": "벤피카", "Porto": "포르투", "Ajax": "아약스", "PSV Eindhoven": "PSV", "PSV": "PSV", "Feyenoord": "페예노르트", "Celtic": "셀틱", "Rangers": "레인저스", "Shakhtar Donetsk": "샤흐타르", "Dynamo Kyiv": "디나모 키이우", "Club Brugge": "클럽 브뤼헤", "Red Star Belgrade": "츠르베나 즈베즈다", "Dinamo Zagreb": "디나모 자그레브", "Sparta Prague": "스파르타 프라하", "Slavia Prague": "슬라비아 프라하", "Young Boys": "영 보이스", "South Korea": "대한민국", "Korea Republic": "대한민국", "Japan": "일본", "Iran": "이란", "Australia": "호주", "Saudi Arabia": "사우디아라비아", "Uzbekistan": "우즈베키스탄", "Jordan": "요르단", "Iraq": "이라크", "China": "중국", "Qatar": "카타르", "UAE": "아랍에미리트", "Bahrain": "바레인", "Indonesia": "인도네시아", "Kuwait": "쿠웨이트", "Oman": "오만", "Palestine": "팔레스타인", "North Korea": "북한", "Spain": "스페인", "France": "프랑스", "England": "잉글랜드", "Germany": "독일", "Italy": "이탈리아", "Portugal": "포르투갈", "Netherlands": "네덜란드", "Belgium": "벨기에", "Croatia": "크로아티아", "Denmark": "덴마크", "Switzerland": "스위스", "Austria": "오스트리아", "Turkey": "튀르키예", "Türkiye": "튀르키예", "Ukraine": "우크라이나", "Serbia": "세르비아", "Sweden": "스웨덴", "Poland": "폴란드", "Czech Republic": "체코", "Czechia": "체코", "Norway": "노르웨이", "Scotland": "스코틀랜드", "Hungary": "헝가리", "Slovakia": "슬로바키아", "Greece": "그리스", "Romania": "루마니아", "Wales": "웨일스", "Republic of Ireland": "아일랜드", "Ireland": "아일랜드", "Finland": "핀란드", "Iceland": "아이슬란드", "Bosnia and Herzegovina": "보스니아", "Georgia": "조지아", "Albania": "알바니아", "Slovenia": "슬로베니아", "North Macedonia": "북마케도니아", "Montenegro": "몬테네그로", "Northern Ireland": "북아일랜드", "Israel": "이스라엘", "Bulgaria": "불가리아", "Armenia": "아르메니아", "Kosovo": "코소보", "Kazakhstan": "카자흐스탄", "Azerbaijan": "아제르바이잔", "Luxembourg": "룩셈부르크", "Cyprus": "키프로스", "Estonia": "에스토니아", "Latvia": "라트비아", "Lithuania": "리투아니아", "Argentina": "아르헨티나", "Brazil": "브라질", "Uruguay": "우루과이", "Colombia": "콜롬비아", "Chile": "칠레", "Ecuador": "에콰도르", "Paraguay": "파라과이", "Peru": "페루", "Venezuela": "베네수엘라", "USA": "미국", "United States": "미국", "Mexico": "멕시코", "Canada": "캐나다", "Morocco": "모로코", "Senegal": "세네갈", "Nigeria": "나이지리아", "Egypt": "이집트", "Algeria": "알제리", "Ivory Coast": "코트디부아르", "Cameroon": "카메룬", "Ghana": "가나", "Salzburg": "잘츠부르크", "Sturm Graz": "슈투름 그라츠", "Moldova": "몰도바", "Andorra": "안도라", "Gibraltar": "지브롤터", "Liechtenstein": "리히텐슈타인", "Faroe Islands": "페로 제도", "Bosnia & Herzegovina": "보스니아 헤르체고비나", "Bosnia-Herzegovina": "보스니아 헤르체고비나", "Malta": "몰타", "Macedonia": "북마케도니아", "Turkiye": "튀르키예", "Holland": "네덜란드", "Russia": "러시아", "United Arab Emirates": "아랍에미리트", "Thailand": "태국", "Vietnam": "베트남", "Bolivia": "볼리비아", "Costa Rica": "코스타리카", "Panama": "파나마", "Jamaica": "자메이카", "Tunisia": "튀니지", "Cote d'Ivoire": "코트디부아르", "South Africa": "남아프리카공화국", "New Zealand": "뉴질랜드"}
 
 
 def _to_ko_search_name(team_name: str) -> str:
@@ -1355,7 +1374,7 @@ _LINEUP_KO_MEM_CACHE: Dict[str, Tuple[List[str], List[str]]] = {}
 def _translate_lineup_names_ko(
     home_ko: str, away_ko: str, h_names: List[str], a_names: List[str]
 ) -> Tuple[List[str], List[str]]:
-    """ESPN 공식 선발 11명 영문 이름을 한국 중계 표기(성 위주, 한국 선수는 풀네임)로 1회 초경량 번역"""
+    """ESPN 공식 선발 11명 영문 이름을 한국 중계 표기(성 위주, 한국·일본 선수는 풀네임)로 1회 초경량 번역"""
     if not h_names and not a_names:
         return [], []
     sig = "|".join(h_names) + "||" + "|".join(a_names)
@@ -1367,40 +1386,64 @@ def _translate_lineup_names_ko(
         return h_names[:11], a_names[:11]
 
     prompt = (
-        "아래 축구 경기 공식 선발 명단을 한국 스포츠 중계에서 흔히 쓰는 자연스러운 한글 선수명(외국 선수는 성 위주, 한국·일본 선수는 풀네임)으로 번역해줘.\n"
+        "아래 축구 경기 공식 선발 명단을 반드시 한글(한국 스포츠 중계 표기, 외국 선수는 성 위주, 한국·일본 선수는 풀네임)로 번역해줘. "
+        "절대 영문 알파벳을 그대로 출력하지 마.\n"
         f"- 홈팀({home_ko}): {', '.join(h_names)}\n"
         f"- 원정팀({away_ko}): {', '.join(a_names)}\n"
-        '- 반드시 아래 JSON 형식으로만 답해: {"home": ["선수1", ...], "away": ["선수1", ...]}'
+        '- 반드시 아래 JSON 형식으로만 답해: {"home": ["한글선수1", ...], "away": ["한글선수1", ...]}'
     )
     for model_id in GEMINI_MODEL_CHAIN:
         if model_id in _EXHAUSTED_BATCH_MODELS:
             continue
         endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
-        try:
-            resp = requests.post(
-                endpoint,
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.0, "maxOutputTokens": 2048, "responseMimeType": "application/json"},
-                },
-                timeout=25,
-            )
-            if resp.status_code == 200:
-                cands = resp.json().get("candidates", [])
-                parts = cands[0].get("content", {}).get("parts", []) if cands else []
-                raw_txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
-                m_json = re.search(r"\{.*\}", raw_txt, re.S)
-                if m_json:
-                    obj = json.loads(m_json.group(0))
-                    h_tr = [str(x).replace("|", "").replace(",", "").strip() for x in (obj.get("home") or []) if str(x).strip()]
-                    a_tr = [str(x).replace("|", "").replace(",", "").strip() for x in (obj.get("away") or []) if str(x).strip()]
-                    res = (h_tr if h_tr else h_names[:11], a_tr if a_tr else a_names[:11])
-                    _LINEUP_KO_MEM_CACHE[sig] = res
-                    return res
-            elif resp.status_code == 429:
-                _EXHAUSTED_BATCH_MODELS.add(model_id)
-        except Exception:
-            pass
+        base_cfg: Dict[str, Any] = {"temperature": 0.0, "maxOutputTokens": 2048}
+        if "gemini-4" in model_id or "3.8" in model_id:
+            base_cfg["thinkingConfig"] = {"thinkingLevel": "low"}
+        elif "2.5-flash" in model_id:
+            base_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+        cfgs_to_try = [
+            {**base_cfg, "responseMimeType": "application/json"},
+            dict(base_cfg),
+        ]
+        for gen_cfg in cfgs_to_try:
+            try:
+                resp = requests.post(
+                    endpoint,
+                    json={
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": gen_cfg,
+                    },
+                    timeout=25,
+                )
+                if resp.status_code == 200:
+                    cands = resp.json().get("candidates", [])
+                    parts = cands[0].get("content", {}).get("parts", []) if cands else []
+                    # thinking 모델의 내부 사고 파트(thought: true) 제외 후 최종 텍스트만 추출
+                    non_thought = [p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought")]
+                    raw_txt = "".join(non_thought if non_thought else [p.get("text", "") for p in parts if isinstance(p, dict)]).strip()
+                    m_json = re.search(r"\{[\s\S]*\}", raw_txt)
+                    if m_json:
+                        obj = json.loads(m_json.group(0))
+                        h_tr = [str(x).replace("|", "").replace(",", "").strip() for x in (obj.get("home") or []) if str(x).strip()]
+                        a_tr = [str(x).replace("|", "").replace(",", "").strip() for x in (obj.get("away") or []) if str(x).strip()]
+                        h_ok = (not h_names) or any(re.search(r"[가-힣]", x) for x in h_tr)
+                        a_ok = (not a_names) or any(re.search(r"[가-힣]", x) for x in a_tr)
+                        if h_ok and a_ok and (h_tr or a_tr):
+                            res = (h_tr[:11] if h_tr else h_names[:11], a_tr[:11] if a_tr else a_names[:11])
+                            _LINEUP_KO_MEM_CACHE[sig] = res
+                            return res
+                    break
+                elif resp.status_code == 429:
+                    _EXHAUSTED_BATCH_MODELS.add(model_id)
+                    break
+                elif resp.status_code == 400:
+                    continue
+                else:
+                    print(f"⚠️ [선발 한글 번역] {model_id} HTTP {resp.status_code} -> 다음 모델 시도")
+                    break
+            except Exception as e:
+                print(f"⚠️ [선발 한글 번역] {model_id} 오류: {e}")
+                break
     return h_names[:11], a_names[:11]
 
 
