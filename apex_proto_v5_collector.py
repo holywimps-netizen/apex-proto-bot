@@ -445,14 +445,51 @@ def calculate_hybrid_lambda_mu(
     ft_a_pct = away_stats["field_tilt"] * 100.0 if away_stats["field_tilt"] <= 1.0 else away_stats["field_tilt"]
     ce_h = _ce_score(ft_h_pct, home_stats["ppda"], mu_adj, away_stats["elo"], ft_a_pct, mu_adj * 1.02, home_stats["gk_psxg_pm"])
     ce_a = _ce_score(ft_a_pct, away_stats["ppda"], lambda_adj, home_stats["elo"], ft_h_pct, lambda_adj * 1.04, away_stats["gk_psxg_pm"])
+    # 1) 홈/원정 비대칭 캘리브레이션 (301경기 종료 데이터 실측 편향 보정: 홈 +8%, 원정 +3%)
+    lambda_adj *= 1.08
+    mu_adj *= 1.03
+
+    # 2) 대회별 구조적 득점환경 계수 (다년 평균 기반, 과적합 방지)
+    lg_low = str(league_str or "").lower()
+    if "bundesliga" in lg_low or "분데스리가" in lg_low:
+        league_pace = 1.07
+    elif "europa" in lg_low or "conference" in lg_low or "유로파" in lg_low or "컨퍼런스" in lg_low:
+        league_pace = 1.06
+    elif "champions" in lg_low or "ucl" in lg_low or "챔피언스" in lg_low:
+        league_pace = 1.05
+    elif "epl" in lg_low or "premier league" in lg_low or "프리미어" in lg_low:
+        league_pace = 1.03
+    elif "nations" in lg_low or "네이션스" in lg_low:
+        league_pace = 1.02
+    elif "serie a" in lg_low or "세리에" in lg_low:
+        league_pace = 0.99
+    elif "ligue 1" in lg_low or "리그1" in lg_low or "리그 1" in lg_low:
+        league_pace = 0.98
+    else:
+        league_pace = 1.00
+    lambda_adj *= league_pace
+    mu_adj *= league_pace
+
+    # 3) 2단계 오픈 게임 템포 보정 (홈/원정·리그 계수와 결합 시 과대추정 방지용 +6% / +3%)
     if home_stats["ppda"] <= 10.0 and away_stats["ppda"] <= 10.0 and ce_h >= 35 and ce_a >= 35:
-        tempo_mult = 1.08
+        tempo_mult = 1.06
     elif ((home_stats["ppda"] + away_stats["ppda"]) / 2.0) <= 9.5 and (ce_h >= 35 or ce_a >= 35):
-        tempo_mult = 1.04
+        tempo_mult = 1.03
     else:
         tempo_mult = 1.00
     lambda_adj *= tempo_mult
     mu_adj *= tempo_mult
+
+    # 4) 실측 유효슈팅(SOT) 10% 보조 앵커 (양팀 SOT 모두 확보 시에만 적용)
+    h_sf = float(home_stats.get("sot_for") or 0.0)
+    h_sa = float(home_stats.get("sot_against") or 0.0)
+    a_sf = float(away_stats.get("sot_for") or 0.0)
+    a_sa = float(away_stats.get("sot_against") or 0.0)
+    if h_sf > 0.5 and h_sa > 0.5 and a_sf > 0.5 and a_sa > 0.5:
+        sot_lam = 0.305 * ((h_sf + a_sa) / 2.0)
+        sot_mu = 0.305 * ((a_sf + h_sa) / 2.0)
+        lambda_adj = (0.90 * lambda_adj) + (0.10 * sot_lam)
+        mu_adj = (0.90 * mu_adj) + (0.10 * sot_mu)
 
     lambda_adj = max(0.35, min(4.20, round(lambda_adj, 4)))
     mu_adj = max(0.30, min(3.90, round(mu_adj, 4)))
@@ -1228,6 +1265,7 @@ def run_sheet_sync_scan() -> int:
         )
         # ★ 실측 평균 유효슈팅 / 허용 유효슈팅(AW열) 갱신 (수리 불필요 행도 예정/미입력 경기면 자동 반영)
         curr_aw = row[48].strip() if len(row) > 48 else ""
+        h_sot, a_sot = None, None
         if not is_amatch_row:
             h_sot = _lookup_team_sot(home_team, sot_map)
             a_sot = _lookup_team_sot(away_team, sot_map)
@@ -1273,6 +1311,11 @@ def run_sheet_sync_scan() -> int:
         a_stats = lookup_club_master(away_team, elo_dict)
         h_stats["rest_hours"] = real_rest_h
         a_stats["rest_hours"] = real_rest_a
+        if h_sot is not None and a_sot is not None:
+            h_stats["sot_for"] = h_sot[0]
+            h_stats["sot_against"] = h_sot[1]
+            a_stats["sot_for"] = a_sot[0]
+            a_stats["sot_against"] = a_sot[1]
 
         lam_base, mu_base, lam_adj, mu_adj = calculate_hybrid_lambda_mu(
             h_stats, a_stats, league, sh_h, sh_d, sh_a
