@@ -816,6 +816,211 @@ def _format_sot_cell(
     return f"{h_part}|{a_part}"
 
 
+# ==========================================
+# [무료 실측 시즌 xG / npxG 엔진] Understat 5대 리그 공개 페이지 파싱 (API 키 0원)
+# ==========================================
+UNDERSTAT_LEAGUES = ("EPL", "La_liga", "Bundesliga", "Serie_A", "Ligue_1")
+_UNDERSTAT_XG_MEM_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
+_UNDERSTAT_ALIASES = {
+    "man city": "manchester city",
+    "manchester city": "manchester city",
+    "맨시티": "manchester city",
+    "맨체스터 시티": "manchester city",
+    "man utd": "manchester united",
+    "man united": "manchester united",
+    "맨유": "manchester united",
+    "맨체스터 유나이티드": "manchester united",
+    "spurs": "tottenham",
+    "tottenham hotspur": "tottenham",
+    "토트넘": "tottenham",
+    "newcastle united": "newcastle united",
+    "뉴캐슬": "newcastle united",
+    "wolves": "wolverhampton wanderers",
+    "울버햄튼": "wolverhampton wanderers",
+    "nottm forest": "nottingham forest",
+    "nott'm forest": "nottingham forest",
+    "노팅엄": "nottingham forest",
+    "brighton & hove albion": "brighton",
+    "brighton and hove albion": "brighton",
+    "브라이튼": "brighton",
+    "west ham united": "west ham",
+    "웨스트햄": "west ham",
+    "leicester city": "leicester",
+    "레스터": "leicester",
+    "leeds united": "leeds",
+    "리즈 유나이티드": "leeds",
+    "리즈": "leeds",
+    "ipswich town": "ipswich",
+    "atletico madrid": "atletico madrid",
+    "atlético madrid": "atletico madrid",
+    "아틀레티코 마드리드": "atletico madrid",
+    "athletic bilbao": "athletic club",
+    "아틀레틱 빌바오": "athletic club",
+    "real betis": "real betis",
+    "레알 베티스": "real betis",
+    "celta vigo": "celta vigo",
+    "deportivo alaves": "alaves",
+    "bayern munchen": "bayern munich",
+    "fc bayern munchen": "bayern munich",
+    "바이에른 뮌헨": "bayern munich",
+    "bayer 04 leverkusen": "bayer leverkusen",
+    "레버쿠젠": "bayer leverkusen",
+    "borussia monchengladbach": "borussia m.gladbach",
+    "borussia mgladbach": "borussia m.gladbach",
+    "rb leipzig": "rasenballsport leipzig",
+    "라이프치히": "rasenballsport leipzig",
+    "stuttgart": "vfb stuttgart",
+    "슈투트가르트": "vfb stuttgart",
+    "mainz": "mainz 05",
+    "st pauli": "st. pauli",
+    "inter milan": "inter",
+    "인터 밀란": "inter",
+    "인테르": "inter",
+    "ac milan": "ac milan",
+    "밀란": "ac milan",
+    "hellas verona": "verona",
+    "as roma": "roma",
+    "로마": "roma",
+    "psg": "paris saint germain",
+    "paris sg": "paris saint germain",
+    "파리 생제르맹": "paris saint germain",
+    "olympique marseille": "marseille",
+    "마르세유": "marseille",
+    "olympique lyonnais": "lyon",
+    "리옹": "lyon",
+    "stade rennais": "rennes",
+    "stade brestois": "brest",
+    "as monaco": "monaco",
+    "모나코": "monaco",
+    "rc lens": "lens",
+    "losc lille": "lille",
+    "st etienne": "saint-etienne",
+    "saint etienne": "saint-etienne",
+}
+
+
+def fetch_understat_season_xg_map() -> Dict[str, Tuple[float, float, int]]:
+    """Understat 5대 리그 공개 페이지에서 팀별 시즌 경기당 (평균 xG, 평균 npxG, 경기수) 수집"""
+    now_ts = time.time()
+    if _UNDERSTAT_XG_MEM_CACHE["data"] is not None and (now_ts - _UNDERSTAT_XG_MEM_CACHE["ts"]) < 3600:
+        return _UNDERSTAT_XG_MEM_CACHE["data"]
+
+    now_dt = _now_kst()
+    primary_season = now_dt.year if now_dt.month >= 8 else (now_dt.year - 1)
+    season_candidates = [primary_season, primary_season - 1]
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        )
+    }
+
+    xg_map: Dict[str, Tuple[float, float, int]] = {}
+    for lg in UNDERSTAT_LEAGUES:
+        parsed_league = False
+        for season_yr in season_candidates:
+            url = f"https://understat.com/league/{lg}/{season_yr}"
+            try:
+                resp = requests.get(url, headers=headers, timeout=12)
+                if resp.status_code != 200 or "teamsData" not in resp.text:
+                    continue
+                m = re.search(r"teamsData\s*=\s*JSON\.parse\('([^']+)'\)", resp.text)
+                if not m:
+                    continue
+                raw_json = m.group(1).encode("utf-8").decode("unicode_escape")
+                teams_data = json.loads(raw_json)
+                if not isinstance(teams_data, dict) or not teams_data:
+                    continue
+                loaded_cnt = 0
+                for t_info in teams_data.values():
+                    if not isinstance(t_info, dict):
+                        continue
+                    title = str(t_info.get("title") or "").strip()
+                    hist = t_info.get("history") or []
+                    if not title or not hist:
+                        continue
+                    xg_sum = 0.0
+                    npxg_sum = 0.0
+                    n_games = 0
+                    for g in hist:
+                        if not isinstance(g, dict):
+                            continue
+                        try:
+                            xg_v = float(g.get("xG", 0.0))
+                            npxg_v = float(g.get("npxG", xg_v))
+                        except (TypeError, ValueError):
+                            continue
+                        xg_sum += xg_v
+                        npxg_sum += min(npxg_v, xg_v)
+                        n_games += 1
+                    if n_games >= 1:
+                        avg_xg = round(xg_sum / n_games, 2)
+                        avg_npxg = round(min(npxg_sum / n_games, avg_xg), 2)
+                        xg_map[_norm_team(title)] = (avg_xg, avg_npxg, n_games)
+                        loaded_cnt += 1
+                if loaded_cnt > 0:
+                    parsed_league = True
+                    break
+            except Exception as e:
+                print(f"  [Understat {lg}/{season_yr} 수집 경고] {e}")
+                continue
+        if not parsed_league:
+            print(f"  [Understat {lg} 스킵] 시즌 xG 데이터를 찾지 못했습니다.")
+
+    if xg_map:
+        _UNDERSTAT_XG_MEM_CACHE["ts"] = now_ts
+        _UNDERSTAT_XG_MEM_CACHE["data"] = xg_map
+        print(f"  ✅ Understat 5대 리그 시즌 xG/npxG 로드 완료: {len(xg_map)}개 팀")
+    return xg_map
+
+
+def _lookup_team_understat_xg(
+    team_name: str, xg_map: Dict[str, Tuple[float, float, int]]
+) -> Optional[Tuple[float, float, int]]:
+    if not team_name or not xg_map:
+        return None
+    raw_low = team_name.strip().lower()
+    nk = _norm_team(team_name)
+    candidates = [nk]
+    if raw_low in _UNDERSTAT_ALIASES:
+        candidates.append(_norm_team(_UNDERSTAT_ALIASES[raw_low]))
+    if nk in _UNDERSTAT_ALIASES:
+        candidates.append(_norm_team(_UNDERSTAT_ALIASES[nk]))
+    # 한글/영문 팀명 사전(TEAM_KO_TO_EN 등)이 있으면 추가 시도
+    try:
+        en_mapped = _resolve_english_team_name(team_name)
+        if en_mapped:
+            en_low = en_mapped.strip().lower()
+            candidates.append(_norm_team(en_mapped))
+            if en_low in _UNDERSTAT_ALIASES:
+                candidates.append(_norm_team(_UNDERSTAT_ALIASES[en_low]))
+    except Exception:
+        pass
+
+    for c in candidates:
+        if c and c in xg_map:
+            return xg_map[c]
+
+    for c in candidates:
+        if c and len(c) >= 4:
+            for k, v in xg_map.items():
+                if len(k) >= 4 and (c in k or k in c):
+                    return v
+    return None
+
+
+def _format_season_xg_cell(
+    h_xg: Optional[Tuple[float, float, int]],
+    a_xg: Optional[Tuple[float, float, int]],
+) -> str:
+    """시트 AX열 저장용 컴팩트 문자열: '1.85/1.62|1.12/1.01' (한쪽만 있으면 '-')"""
+    if h_xg is None and a_xg is None:
+        return ""
+    h_part = f"{h_xg[0]:.2f}/{h_xg[1]:.2f}" if h_xg is not None else "-"
+    a_part = f"{a_xg[0]:.2f}/{a_xg[1]:.2f}" if a_xg is not None else "-"
+    return f"{h_part}|{a_part}"
+
+
 def _build_club_schedule_history(all_values: List[List[str]]) -> Dict[str, List[datetime]]:
     if _CLUB_HISTORY_CACHE["data"] is not None and (time.time() - _CLUB_HISTORY_CACHE["ts"]) < 600:
         return _CLUB_HISTORY_CACHE["data"]
@@ -931,22 +1136,30 @@ def run_sheet_sync_scan() -> int:
         print("  ℹ️ 시트에 분석할 경기 데이터가 없습니다.")
         return 0
 
-    if ws.col_count < 49 and not DRY_RUN:
-        ws.resize(rows=max(ws.row_count, 500), cols=49)
+    if ws.col_count < 50 and not DRY_RUN:
+        ws.resize(rows=max(ws.row_count, 500), cols=50)
     header_aw = all_values[0][48].strip() if len(all_values[0]) > 48 else ""
     if header_aw != "유효슈팅(SOT)" and not DRY_RUN:
         try:
             ws.update(range_name="AW1", values=[["유효슈팅(SOT)"]], value_input_option="RAW")
         except Exception as e:
             print(f"  [AW1 헤더 기록 경고] {e}")
+    header_ax = all_values[0][49].strip() if len(all_values[0]) > 49 else ""
+    if header_ax != "평균기대득점(xG)" and not DRY_RUN:
+        try:
+            ws.update(range_name="AX1", values=[["평균기대득점(xG)"]], value_input_option="RAW")
+        except Exception as e:
+            print(f"  [AX1 헤더 기록 경고] {e}")
 
     elo_dict = fetch_club_elo_map()
     sot_map = fetch_football_data_sot_map()
+    understat_xg_map = fetch_understat_season_xg_map()
     espn_sot_cache: Dict[str, Optional[Tuple[float, float, int]]] = {}
     espn_sot_fetched_teams = 0
     batch_updates: List[Dict[str, Any]] = []
     updated_count = 0
     sot_updated_count = 0
+    xg_updated_count = 0
 
     print(f"\n[{_now_kst().strftime('%H:%M:%S')}] ▶ 구글 시트 무결성 스캔 및 수리 시작 (총 {len(all_values)-1}개 행 점검)...")
     club_history = _build_club_schedule_history(all_values)
@@ -1008,6 +1221,13 @@ def run_sheet_sync_scan() -> int:
             if sot_cell and ((not curr_aw) or (not is_final_row and curr_aw != sot_cell)):
                 batch_updates.append({"range": f"AW{row_idx}", "values": [[sot_cell]]})
                 sot_updated_count += 1
+            curr_ax = row[49].strip() if len(row) > 49 else ""
+            h_uxg = _lookup_team_understat_xg(home_team, understat_xg_map)
+            a_uxg = _lookup_team_understat_xg(away_team, understat_xg_map)
+            xg_cell = _format_season_xg_cell(h_uxg, a_uxg)
+            if xg_cell and ((not curr_ax) or (not is_final_row and curr_ax != xg_cell)):
+                batch_updates.append({"range": f"AX{row_idx}", "values": [[xg_cell]]})
+                xg_updated_count += 1
 
         if not needs_repair:
             continue
@@ -1088,7 +1308,7 @@ def run_sheet_sync_scan() -> int:
         for i in range(0, len(batch_updates), chunk_size):
             ws.batch_update(batch_updates[i:i + chunk_size], value_input_option="USER_ENTERED")
             time.sleep(0.5)
-        print(f"\n✅ [시트 무결성 수리 완료] 정밀 퀀트 수리 {updated_count}건 · 실측 유효슈팅(AW열) 갱신 {sot_updated_count}건을 기록했습니다!")
+        print(f"\n✅ [시트 무결성 수리 완료] 정밀 퀀트 수리 {updated_count}건 · 실측 유효슈팅(AW열) 갱신 {sot_updated_count}건 · 시즌 xG(AX열) 갱신 {xg_updated_count}건을 기록했습니다!")
     else:
         print("\n▶ [스캔 완료] 모든 행이 이미 정밀 퀀트 수치로 완벽히 채워져 있습니다.")
 
