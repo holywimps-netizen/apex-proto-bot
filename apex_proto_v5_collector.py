@@ -405,7 +405,7 @@ def calculate_hybrid_lambda_mu(
         mkt_lam = (total_goals_implied + goal_diff_implied) / 2.0
         mkt_mu = (total_goals_implied - goal_diff_implied) / 2.0
         is_euro_comp = any(k in str(league_str or "").lower() for k in ("champions", "ucl", "europa", "uel", "conference", "챔피언스", "유로파"))
-        mkt_w = 0.68 if is_euro_comp else 0.55
+        mkt_w = 0.68 if is_euro_comp else 0.60
         model_w = 1.0 - mkt_w
         lambda_base = (lambda_base * model_w) + (mkt_lam * mkt_w)
         mu_base = (mu_base * model_w) + (mkt_mu * mkt_w)
