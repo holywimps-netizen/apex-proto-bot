@@ -428,6 +428,32 @@ def calculate_hybrid_lambda_mu(
     lambda_adj = lambda_base * c_tac_home * c_gk_on_home * c_fat_home_off * c_fat_away_def
     mu_adj = mu_base * c_tac_away * c_gk_on_away * c_fat_away_off * c_fat_home_def
 
+    # [오픈 게임 템포 보정] 양팀 고압박(PPDA) + 역습 노출 리스크(Counter Exposure)가 겹치는 난타전 상성 반영
+    def _ce_score(ft_pct: float, ppda_v: float, opp_xg: float, opp_elo: float, opp_ft_pct: float, own_xga: float, own_gk: float) -> int:
+        c01 = lambda v: max(0.0, min(1.0, v))
+        press_idx = 0.55 * c01((ft_pct - 42.0) / 26.0) + 0.45 * c01((11.8 - ppda_v) / 3.8)
+        opp_threat = (
+            0.45 * c01((opp_xg - 0.80) / 1.25)
+            + 0.35 * c01((opp_elo - 1580.0) / 370.0)
+            + 0.20 * c01((52.0 - opp_ft_pct) / 20.0)
+        )
+        own_vuln = c01((own_xga - 0.70) / 1.10)
+        gk_pen = c01((0.05 - own_gk) / 0.25)
+        return round(100.0 * (0.42 * press_idx + 0.34 * opp_threat + 0.16 * own_vuln + 0.08 * gk_pen))
+
+    ft_h_pct = home_stats["field_tilt"] * 100.0 if home_stats["field_tilt"] <= 1.0 else home_stats["field_tilt"]
+    ft_a_pct = away_stats["field_tilt"] * 100.0 if away_stats["field_tilt"] <= 1.0 else away_stats["field_tilt"]
+    ce_h = _ce_score(ft_h_pct, home_stats["ppda"], mu_adj, away_stats["elo"], ft_a_pct, mu_adj * 1.02, home_stats["gk_psxg_pm"])
+    ce_a = _ce_score(ft_a_pct, away_stats["ppda"], lambda_adj, home_stats["elo"], ft_h_pct, lambda_adj * 1.04, away_stats["gk_psxg_pm"])
+    if home_stats["ppda"] <= 10.0 and away_stats["ppda"] <= 10.0 and ce_h >= 35 and ce_a >= 35:
+        tempo_mult = 1.08
+    elif ((home_stats["ppda"] + away_stats["ppda"]) / 2.0) <= 9.5 and (ce_h >= 35 or ce_a >= 35):
+        tempo_mult = 1.04
+    else:
+        tempo_mult = 1.00
+    lambda_adj *= tempo_mult
+    mu_adj *= tempo_mult
+
     lambda_adj = max(0.35, min(4.20, round(lambda_adj, 4)))
     mu_adj = max(0.30, min(3.90, round(mu_adj, 4)))
 
