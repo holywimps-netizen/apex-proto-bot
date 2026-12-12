@@ -838,17 +838,59 @@ TEAM_ALIAS_MAP = {
     "omonoia fc": "omonia",
     "omonia nicosia": "omonia",
     "ac omonia": "omonia",
+    "olympique lyonnais": "lyon",
+    "olympique lyon": "lyon",
+    "olympique de marseille": "marseille",
+    "olympique marseille": "marseille",
+    "union saint gilloise": "union saint gilloise",
+    "royale union saint gilloise": "union saint gilloise",
+    "union st gilloise": "union saint gilloise",
+    "royale union st gilloise": "union saint gilloise",
+    "union sg": "union saint gilloise",
+    "royale union sg": "union saint gilloise",
+    "rusg": "union saint gilloise",
+    "saint etienne": "saint etienne",
+    "st etienne": "saint etienne",
+    "st pauli": "saint pauli",
+    "saint pauli": "saint pauli",
+    "sint truidense": "sint truidense",
+    "stvv": "sint truidense",
+    "crvena zvezda": "red star belgrade",
+    "red star": "red star belgrade",
+    "bodo glimt": "bodo glimt",
+    "bodoe glimt": "bodo glimt",
+    "qarabag": "qarabag",
+    "karabakh": "qarabag",
+}
+
+_GENERIC_TEAM_TOKENS = {
+    "united", "city", "real", "athletic", "atletico", "sporting", "borussia",
+    "olympique", "stade", "club", "union", "racing", "dynamo", "sparta", "slavia",
+    "inter", "milan", "madrid", "manchester", "paris", "london", "saint", "royale",
+    "royal", "calcio", "sport", "football", "soccer", "prague", "berlin", "munich",
+    "vienna", "athens", "lisbon", "belgrade", "glasgow", "sofia", "istanbul", "brussels",
 }
 
 
 def _norm_team(name: str) -> str:
     s = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode("ascii")
-    s = s.lower().strip()
+    s = s.lower()
+    s = re.sub(r"[^a-z0-9 ]+", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
     s = re.sub(r"\bomonoia\b", "omonia", s)
+    s = re.sub(r"\bpraha\b", "prague", s)
+    s = re.sub(r"\bmunchen\b", "munich", s)
+    s = re.sub(r"\bkobenhavn\b", "copenhagen", s)
+    s = re.sub(r"\bolympiakos\b", "olympiacos", s)
+    s = re.sub(r"\bkarabakh\b", "qarabag", s)
+    s = re.sub(r"\bmalmoe\b", "malmo", s)
+    s = re.sub(r"\bbodoe\b", "bodo", s)
+    s = re.sub(r"\blarnaka\b", "larnaca", s)
+    s = re.sub(r"\bst\b", "saint", s)
     changed = True
     while changed:
         changed = False
-        for prefix in ("1. ", "fc ", "cf ", "ac ", "as ", "sc ", "ss ", "rc ", "us ", "sv ", "fk ", "sk ", "nk ", "vfb ", "vfl ", "fsv ", "tsg ", "ogc ", "rcd ", "cd ", "ud ", "ca ", "aj ", "ssc "):
+        for prefix in ("1 ", "fc ", "cf ", "ac ", "as ", "sc ", "ss ", "rc ", "us ", "sv ", "fk ", "sk ", "nk ", "vfb ", "vfl ", "fsv ", "tsg ", "ogc ", "rcd ", "cd ", "ud ", "ca ", "aj ", "ssc ", "pfc ", "afc ", "sl ", "rb "):
             if s.startswith(prefix):
                 s = s[len(prefix):].strip()
                 changed = True
@@ -863,12 +905,17 @@ def _teams_match(sheet_name: str, espn_names: List[str]) -> bool:
     ns = _norm_team(sheet_name)
     if not ns:
         return False
+    ns_toks = [t for t in ns.split() if len(t) >= 5 and t not in _GENERIC_TEAM_TOKENS]
     for en in espn_names:
         ne = _norm_team(en)
         if not ne:
             continue
-        if ns == ne or (len(ns) >= 4 and (ns in ne or ne in ns)):
+        if ns == ne or (len(ns) >= 4 and len(ne) >= 4 and ((ns not in _GENERIC_TEAM_TOKENS and ns in ne) or (ne not in _GENERIC_TEAM_TOKENS and ne in ns))):
             return True
+        if ns_toks:
+            ne_toks = {t for t in ne.split() if len(t) >= 5 and t not in _GENERIC_TEAM_TOKENS}
+            if any(t in ne_toks for t in ns_toks):
+                return True
     return False
 
 
