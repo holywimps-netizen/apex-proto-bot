@@ -16,6 +16,8 @@ import os
 import argparse
 import re
 import html
+import csv
+import io
 import json
 import time
 import math
@@ -527,6 +529,293 @@ def is_fallback_polluted(curr_lam_str: str, curr_elo_h_str: str) -> bool:
 _CLUB_HISTORY_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
 
 
+
+# ==============================================================================
+# [무료 실제 유효슈팅(SOT) · 허용 유효슈팅(SOT Faced) 수집 엔진] (AW열 49열 기록)
+# - 1순위: football-data.co.uk 시즌 공식 CSV (유럽 5대리그 + 포르투갈/네덜란드/벨기에/스코틀랜드/터키/그리스/챔피언십)
+# - 2순위: ESPN 무료 summary API (boxscore.teams[].statistics -> shotsOnTarget) 최근 경기 보완
+# ==============================================================================
+_ESPN_TEAM_ID_MAP: Dict[str, Tuple[str, str]] = {}
+_SOT_FDUK_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
+
+_FDUK_DIVISIONS: Tuple[str, ...] = (
+    "E0", "SP1", "D1", "I1", "F1",
+    "E1", "N1", "P1", "B1", "SC0", "T1", "G1",
+)
+
+_FDUK_TEAM_ALIASES: Dict[str, str] = {
+    "man city": "manchester city",
+    "man united": "manchester united",
+    "nottm forest": "nottingham forest",
+    "nott m forest": "nottingham forest",
+    "wolves": "wolverhampton wanderers",
+    "west ham": "west ham united",
+    "newcastle": "newcastle united",
+    "tottenham": "tottenham hotspur",
+    "brighton": "brighton and hove albion",
+    "leicester": "leicester city",
+    "ipswich": "ipswich town",
+    "leeds": "leeds united",
+    "coventry": "coventry city",
+    "hull": "hull city",
+    "sheffield united": "sheffield united",
+    "ath madrid": "atletico madrid",
+    "ath bilbao": "athletic bilbao",
+    "espanol": "espanyol",
+    "vallecano": "rayo vallecano",
+    "sociedad": "real sociedad",
+    "betis": "real betis",
+    "celta": "celta vigo",
+    "alaves": "deportivo alaves",
+    "ein frankfurt": "eintracht frankfurt",
+    "m gladbach": "borussia monchengladbach",
+    "mgladbach": "borussia monchengladbach",
+    "mainz": "mainz 05",
+    "st pauli": "saint pauli",
+    "saint pauli": "saint pauli",
+    "heidenheim": "heidenheim",
+    "paris sg": "paris saint germain",
+    "st etienne": "saint etienne",
+    "saint etienne": "saint etienne",
+    "sp lisbon": "sporting lisbon",
+    "sp braga": "braga",
+    "st gilloise": "union saint gilloise",
+    "saint gilloise": "union saint gilloise",
+    "verona": "hellas verona",
+    "inter": "inter milan",
+    "milan": "milan",
+    "az alkmaar": "az alkmaar",
+    "psv eindhoven": "psv eindhoven",
+    "feyenoord": "feyenoord",
+    "ajax": "ajax",
+}
+
+
+def _current_euro_season_code(now_dt: Optional[datetime] = None) -> str:
+    dt = now_dt or _now_kst()
+    y = dt.year
+    if dt.month >= 7:
+        return f"{y % 100:02d}{(y + 1) % 100:02d}"
+    return f"{(y - 1) % 100:02d}{y % 100:02d}"
+
+
+def _norm_fduk_team(name: str) -> str:
+    base = _norm_team(name)
+    return _FDUK_TEAM_ALIASES.get(base, base)
+
+
+def fetch_football_data_sot_map(force_refresh: bool = False) -> Dict[str, Tuple[float, float, int]]:
+    """football-data.co.uk 무료 시즌 CSV에서 팀별 (평균 유효슈팅, 평균 허용 유효슈팅, 경기수) 집계"""
+    if (
+        not force_refresh
+        and _SOT_FDUK_CACHE["data"] is not None
+        and (time.time() - _SOT_FDUK_CACHE["ts"]) < 3600 * 6
+    ):
+        return _SOT_FDUK_CACHE["data"]
+
+    season_code = _current_euro_season_code()
+    agg: Dict[str, List[float]] = {}  # key -> [sot_for_sum, sot_against_sum, games]
+
+    def _fetch_div(div: str) -> List[Tuple[str, str, float, float]]:
+        url = f"https://www.football-data.co.uk/mmz4281/{season_code}/{div}.csv"
+        rows_out: List[Tuple[str, str, float, float]] = []
+        try:
+            resp = requests.get(
+                url,
+                timeout=6,
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+            )
+            if resp.status_code != 200 or not resp.content:
+                return rows_out
+            try:
+                text = resp.content.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                text = resp.content.decode("latin-1", errors="ignore")
+            reader = csv.DictReader(io.StringIO(text))
+            for r in reader:
+                h_name = (r.get("HomeTeam") or r.get("Home") or "").strip()
+                a_name = (r.get("AwayTeam") or r.get("Away") or "").strip()
+                hst_raw = (r.get("HST") or "").strip()
+                ast_raw = (r.get("AST") or "").strip()
+                if not h_name or not a_name or not hst_raw or not ast_raw:
+                    continue
+                try:
+                    hst = float(hst_raw)
+                    ast = float(ast_raw)
+                except ValueError:
+                    continue
+                if 0.0 <= hst <= 30.0 and 0.0 <= ast <= 30.0:
+                    rows_out.append((h_name, a_name, hst, ast))
+        except Exception:
+            pass
+        return rows_out
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for div_rows in pool.map(_fetch_div, _FDUK_DIVISIONS):
+            for h_name, a_name, hst, ast in div_rows:
+                hk = _norm_fduk_team(h_name)
+                ak = _norm_fduk_team(a_name)
+                if hk:
+                    rec = agg.setdefault(hk, [0.0, 0.0, 0.0])
+                    rec[0] += hst
+                    rec[1] += ast
+                    rec[2] += 1.0
+                if ak:
+                    rec = agg.setdefault(ak, [0.0, 0.0, 0.0])
+                    rec[0] += ast
+                    rec[1] += hst
+                    rec[2] += 1.0
+
+    result: Dict[str, Tuple[float, float, int]] = {}
+    for k, (sf, sa, g) in agg.items():
+        if g >= 1.0:
+            result[k] = (round(sf / g, 1), round(sa / g, 1), int(g))
+
+    _SOT_FDUK_CACHE["ts"] = time.time()
+    _SOT_FDUK_CACHE["data"] = result
+    print(f"  🎯 [유효슈팅 CSV 집계] 시즌 {season_code} 유럽 리그 {len(result)}개 클럽 실측 SOT 로드 완료")
+    return result
+
+
+def _lookup_team_sot(
+    team_name: str, sot_map: Dict[str, Tuple[float, float, int]]
+) -> Optional[Tuple[float, float, int]]:
+    if not team_name or not sot_map:
+        return None
+    nk = _norm_fduk_team(team_name)
+    if nk in sot_map:
+        return sot_map[nk]
+    nk2 = _norm_team(team_name)
+    if nk2 in sot_map:
+        return sot_map[nk2]
+    for k, val in sot_map.items():
+        if _teams_match(team_name, [k]):
+            return val
+    return None
+
+
+def _extract_sot_from_espn_summary(
+    summary_json: Dict[str, Any], target_team_id: str, target_team_name: str
+) -> Optional[Tuple[float, float]]:
+    """ESPN summary JSON의 boxscore.teams[].statistics에서 (대상팀 유효슈팅, 상대팀 유효슈팅) 추출"""
+    box = summary_json.get("boxscore") or {}
+    teams = box.get("teams") or []
+    if len(teams) != 2:
+        return None
+
+    def _get_sot_val(t_entry: Dict[str, Any]) -> Optional[float]:
+        for st in t_entry.get("statistics") or []:
+            st_name = str(st.get("name") or "").strip().lower()
+            st_label = str(st.get("label") or "").strip().lower()
+            if st_name in ("shotsontarget", "shots_on_target") or "on target" in st_label:
+                raw = str(st.get("displayValue") or st.get("value") or "").strip()
+                try:
+                    v = float(raw)
+                    if 0.0 <= v <= 30.0:
+                        return v
+                except ValueError:
+                    return None
+        return None
+
+    parsed: List[Tuple[str, str, Optional[float]]] = []
+    for t in teams:
+        t_obj = t.get("team") or {}
+        tid = str(t_obj.get("id") or "").strip()
+        tname = str(t_obj.get("displayName") or t_obj.get("name") or "").strip()
+        parsed.append((tid, tname, _get_sot_val(t)))
+
+    if parsed[0][2] is None or parsed[1][2] is None:
+        return None
+
+    if target_team_id and parsed[0][0] == target_team_id:
+        return (parsed[0][2], parsed[1][2])
+    if target_team_id and parsed[1][0] == target_team_id:
+        return (parsed[1][2], parsed[0][2])
+    if target_team_name:
+        if _teams_match(target_team_name, [parsed[0][1]]):
+            return (parsed[0][2], parsed[1][2])
+        if _teams_match(target_team_name, [parsed[1][1]]):
+            return (parsed[1][2], parsed[0][2])
+    return None
+
+
+def _fetch_espn_team_sot_fallback(
+    team_name: str, espn_cache: Dict[str, Optional[Tuple[float, float, int]]]
+) -> Optional[Tuple[float, float, int]]:
+    """5대리그+주요 유럽 CSV에 없는 UCL/UEL 클럽은 ESPN 최근 5경기 summary boxscore로 실측 SOT 보완"""
+    nk = _norm_team(team_name)
+    if not nk:
+        return None
+    if nk in espn_cache:
+        return espn_cache[nk]
+
+    tid_info = _ESPN_TEAM_ID_MAP.get(nk)
+    if not tid_info:
+        for k, v in _ESPN_TEAM_ID_MAP.items():
+            if _teams_match(team_name, [k]):
+                tid_info = v
+                break
+    if not tid_info:
+        espn_cache[nk] = None
+        return None
+
+    tid, slug_hint = tid_info
+    finished_events: List[Tuple[str, str]] = []
+    try:
+        sched_url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/all/teams/{tid}/schedule"
+        r = requests.get(sched_url, timeout=4)
+        if r.status_code == 200:
+            for ev in r.json().get("events") or []:
+                ev_id = str(ev.get("id") or "").strip()
+                comps = ev.get("competitions") or []
+                if not ev_id or not comps:
+                    continue
+                st_type = (comps[0].get("status") or {}).get("type") or {}
+                if not st_type.get("completed"):
+                    continue
+                ev_slug = str((ev.get("league") or {}).get("slug") or slug_hint or "uefa.champions").strip()
+                finished_events.append((ev_slug, ev_id))
+    except Exception:
+        pass
+
+    if not finished_events:
+        espn_cache[nk] = None
+        return None
+
+    # 최근 5경기만 조회하여 실행 시간 최소화
+    recent = finished_events[-5:]
+    sf_sum, sa_sum, cnt = 0.0, 0.0, 0
+    for ev_slug, ev_id in recent:
+        try:
+            sum_url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{ev_slug}/summary?event={ev_id}"
+            sr = requests.get(sum_url, timeout=4)
+            if sr.status_code != 200:
+                continue
+            pair = _extract_sot_from_espn_summary(sr.json(), tid, team_name)
+            if pair is not None:
+                sf_sum += pair[0]
+                sa_sum += pair[1]
+                cnt += 1
+        except Exception:
+            continue
+
+    res = (round(sf_sum / cnt, 1), round(sa_sum / cnt, 1), cnt) if cnt >= 2 else None
+    espn_cache[nk] = res
+    return res
+
+
+def _format_sot_cell(
+    h_sot: Optional[Tuple[float, float, int]],
+    a_sot: Optional[Tuple[float, float, int]],
+) -> str:
+    """시트 AW열 저장용 컴팩트 문자열: '6.2/3.1|4.4/5.1' (한쪽만 있으면 '-')"""
+    if h_sot is None and a_sot is None:
+        return ""
+    h_part = f"{h_sot[0]:.1f}/{h_sot[1]:.1f}" if h_sot is not None else "-"
+    a_part = f"{a_sot[0]:.1f}/{a_sot[1]:.1f}" if a_sot is not None else "-"
+    return f"{h_part}|{a_part}"
+
+
 def _build_club_schedule_history(all_values: List[List[str]]) -> Dict[str, List[datetime]]:
     if _CLUB_HISTORY_CACHE["data"] is not None and (time.time() - _CLUB_HISTORY_CACHE["ts"]) < 600:
         return _CLUB_HISTORY_CACHE["data"]
@@ -585,9 +874,12 @@ def _build_club_schedule_history(all_values: List[List[str]]) -> Dict[str, List[
                     continue
                 for c in comps[0].get("competitors", []):
                     t_info = c.get("team", {})
+                    tid_str = str(t_info.get("id") or "").strip()
                     for cand in (t_info.get("displayName", ""), t_info.get("shortDisplayName", ""), t_info.get("name", "")):
                         if cand:
                             found.append((cand, kst_dt))
+                            if tid_str:
+                                _ESPN_TEAM_ID_MAP[_norm_team(cand)] = (tid_str, slug)
         except Exception:
             pass
         return found
@@ -639,9 +931,22 @@ def run_sheet_sync_scan() -> int:
         print("  ℹ️ 시트에 분석할 경기 데이터가 없습니다.")
         return 0
 
+    if ws.col_count < 49 and not DRY_RUN:
+        ws.resize(rows=max(ws.row_count, 500), cols=49)
+    header_aw = all_values[0][48].strip() if len(all_values[0]) > 48 else ""
+    if header_aw != "유효슈팅(SOT)" and not DRY_RUN:
+        try:
+            ws.update(range_name="AW1", values=[["유효슈팅(SOT)"]], value_input_option="RAW")
+        except Exception as e:
+            print(f"  [AW1 헤더 기록 경고] {e}")
+
     elo_dict = fetch_club_elo_map()
+    sot_map = fetch_football_data_sot_map()
+    espn_sot_cache: Dict[str, Optional[Tuple[float, float, int]]] = {}
+    espn_sot_fetched_teams = 0
     batch_updates: List[Dict[str, Any]] = []
     updated_count = 0
+    sot_updated_count = 0
 
     print(f"\n[{_now_kst().strftime('%H:%M:%S')}] ▶ 구글 시트 무결성 스캔 및 수리 시작 (총 {len(all_values)-1}개 행 점검)...")
     club_history = _build_club_schedule_history(all_values)
@@ -682,6 +987,28 @@ def run_sheet_sync_scan() -> int:
             or (curr_bet_h in ("", "0", "0.0") and row[12].strip() not in ("", "0"))
             or rest_mismatch
         )
+        # ★ 실측 평균 유효슈팅 / 허용 유효슈팅(AW열) 갱신 (수리 불필요 행도 예정/미입력 경기면 자동 반영)
+        curr_aw = row[48].strip() if len(row) > 48 else ""
+        if not is_amatch_row:
+            h_sot = _lookup_team_sot(home_team, sot_map)
+            a_sot = _lookup_team_sot(away_team, sot_map)
+            is_final_row = curr_ao.upper().startswith("FINAL|")
+            if not is_final_row:
+                if h_sot is None and espn_sot_fetched_teams < 12:
+                    nk_h = _norm_team(home_team)
+                    if nk_h not in espn_sot_cache:
+                        espn_sot_fetched_teams += 1
+                    h_sot = _fetch_espn_team_sot_fallback(home_team, espn_sot_cache)
+                if a_sot is None and espn_sot_fetched_teams < 12:
+                    nk_a = _norm_team(away_team)
+                    if nk_a not in espn_sot_cache:
+                        espn_sot_fetched_teams += 1
+                    a_sot = _fetch_espn_team_sot_fallback(away_team, espn_sot_cache)
+            sot_cell = _format_sot_cell(h_sot, a_sot)
+            if sot_cell and ((not curr_aw) or (not is_final_row and curr_aw != sot_cell)):
+                batch_updates.append({"range": f"AW{row_idx}", "values": [[sot_cell]]})
+                sot_updated_count += 1
+
         if not needs_repair:
             continue
 
@@ -761,7 +1088,7 @@ def run_sheet_sync_scan() -> int:
         for i in range(0, len(batch_updates), chunk_size):
             ws.batch_update(batch_updates[i:i + chunk_size], value_input_option="USER_ENTERED")
             time.sleep(0.5)
-        print(f"\n✅ [시트 무결성 수리 완료] 총 {updated_count}개 경기(유럽리그+A매치)의 정밀 퀀트 지표를 기록했습니다!")
+        print(f"\n✅ [시트 무결성 수리 완료] 정밀 퀀트 수리 {updated_count}건 · 실측 유효슈팅(AW열) 갱신 {sot_updated_count}건을 기록했습니다!")
     else:
         print("\n▶ [스캔 완료] 모든 행이 이미 정밀 퀀트 수치로 완벽히 채워져 있습니다.")
 
@@ -3549,8 +3876,8 @@ def run_soccer_odds_sync() -> int:
     if not active_keys:
         active_keys = SOCCER_ODDS_SPORTS[:7]
 
-    if ws.col_count < 48:
-        ws.resize(rows=max(ws.row_count, 500), cols=48)
+    if ws.col_count < 49:
+        ws.resize(rows=max(ws.row_count, 500), cols=49)
     all_vals = ws.get_all_values()
     ar1_raw = (all_vals[0][43].strip() if (all_vals and len(all_vals[0]) > 43) else "")
     if not ar1_raw:
@@ -3648,7 +3975,7 @@ def run_soccer_odds_sync() -> int:
                             init_h, init_d, init_a = float(o_h), float(o_d), float(o_a)
                         updates.append({"range": f"AT{r_idx}:AV{r_idx}", "values": [[init_h, init_d, init_a]]})
                 else:
-                    row_arr = [""] * 48
+                    row_arr = [""] * 49
                     row_arr[0] = eid
                     row_arr[1] = league_title
                     row_arr[2] = kick_str
