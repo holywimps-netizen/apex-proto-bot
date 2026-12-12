@@ -1745,80 +1745,166 @@ def _to_ko_search_name(team_name: str) -> str:
 _LINEUP_KO_MEM_CACHE: Dict[str, Tuple[List[str], List[str]]] = {}
 
 
+def _translate_names_list_gtx(names: List[str]) -> List[str]:
+    """무료 Google Translate 엔드포인트로 영문 선수명 리스트를 한글로 일괄 번역 (Gemini 실패·한도초과 시 안전 폴백)"""
+    src = [str(x).strip() for x in (names or [])[:11] if str(x).strip()]
+    if not src:
+        return []
+    out: List[str] = []
+    try:
+        joined = "\n".join(src)
+        url = (
+            "https://translate.googleapis.com/translate_a/single"
+            f"?client=gtx&sl=en&tl=ko&dt=t&q={urllib.parse.quote(joined)}"
+        )
+        resp = requests.get(url, timeout=8, headers={"User-Agent": "Mozilla/5.0"})
+        if resp.status_code == 200:
+            data = resp.json()
+            if isinstance(data, list) and data and isinstance(data[0], list):
+                translated = "".join(seg[0] for seg in data[0] if isinstance(seg, list) and seg and seg[0])
+                lines = [ln.replace("|", "").replace(",", "").strip() for ln in translated.splitlines() if ln.strip()]
+                if len(lines) == len(src):
+                    out = lines
+    except Exception:
+        pass
+
+    if len(out) != len(src):
+        out = list(src)
+
+    # 일괄 번역 실패 또는 개별 미번역(한글 없음) 선수는 단건 폴백 재시도
+    fixed: List[str] = []
+    for orig, cand in zip(src, out):
+        if re.search(r"[가-힣]", cand):
+            fixed.append(cand)
+        else:
+            one = _translate_en_to_ko(orig).replace("|", "").replace(",", "").strip()
+            fixed.append(one if re.search(r"[가-힣]", one) else orig)
+    return fixed
+
+
+def _is_valid_ko_lineup(orig: List[str], cand: List[str]) -> bool:
+    """번역된 선발 명단이 충분한 한글 비율(60% 이상)을 충족하는지 검증"""
+    if not orig:
+        return True
+    if not cand:
+        return False
+    ko_cnt = sum(1 for x in cand if re.search(r"[가-힣]", str(x)))
+    return ko_cnt >= max(1, int(len(cand) * 0.6))
+
+
 def _translate_lineup_names_ko(
     home_ko: str, away_ko: str, h_names: List[str], a_names: List[str]
 ) -> Tuple[List[str], List[str]]:
-    """ESPN 공식 선발 11명 영문 이름을 한국 중계 표기(성 위주, 한국·일본 선수는 풀네임)로 1회 초경량 번역"""
-    if not h_names and not a_names:
+    """ESPN 공식 선발 11명 영문 이름을 한국 중계 표기(성 위주, 한국·일본 선수는 풀네임)로 번역 (+ 무료 GTX 폴백 보장)"""
+    h_src = [str(x).strip() for x in (h_names or [])[:11] if str(x).strip()]
+    a_src = [str(x).strip() for x in (a_names or [])[:11] if str(x).strip()]
+    if not h_src and not a_src:
         return [], []
-    sig = "|".join(h_names) + "||" + "|".join(a_names)
+    sig = "|".join(h_src) + "||" + "|".join(a_src)
     if sig in _LINEUP_KO_MEM_CACHE:
         return _LINEUP_KO_MEM_CACHE[sig]
 
     api_key = GEMINI_API_KEY.strip()
-    if not api_key:
-        return h_names[:11], a_names[:11]
+    if api_key:
+        prompt = (
+            "아래 축구 경기 공식 선발 명단을 반드시 한글(한국 스포츠 중계 표기, 외국 선수는 성 위주, 한국·일본 선수는 풀네임)로 번역해줘. "
+            "절대 영문 알파벳을 그대로 출력하지 마.\n"
+            f"- 홈팀({home_ko}): {', '.join(h_src)}\n"
+            f"- 원정팀({away_ko}): {', '.join(a_src)}\n"
+            '- 반드시 아래 JSON 형식으로만 답해: {"home": ["한글선수1", ...], "away": ["한글선수1", ...]}'
+        )
+        for model_id in GEMINI_MODEL_CHAIN:
+            if model_id in _EXHAUSTED_BATCH_MODELS:
+                continue
+            endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
+            base_cfg: Dict[str, Any] = {"temperature": 0.0, "maxOutputTokens": 2048}
+            if "gemini-4" in model_id or "3.8" in model_id:
+                base_cfg["thinkingConfig"] = {"thinkingLevel": "low"}
+            elif "2.5-flash" in model_id:
+                base_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+            cfgs_to_try = [
+                {**base_cfg, "responseMimeType": "application/json"},
+                dict(base_cfg),
+            ]
+            for gen_cfg in cfgs_to_try:
+                try:
+                    resp = requests.post(
+                        endpoint,
+                        json={
+                            "contents": [{"parts": [{"text": prompt}]}],
+                            "generationConfig": gen_cfg,
+                        },
+                        timeout=25,
+                    )
+                    if resp.status_code == 200:
+                        cands = resp.json().get("candidates", [])
+                        parts = cands[0].get("content", {}).get("parts", []) if cands else []
+                        # thinking 모델의 내부 사고 파트(thought: true) 제외 후 최종 텍스트만 추출
+                        non_thought = [p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought")]
+                        raw_txt = "".join(non_thought if non_thought else [p.get("text", "") for p in parts if isinstance(p, dict)]).strip()
+                        m_json = re.search(r"\{[\s\S]*\}", raw_txt)
+                        if m_json:
+                            obj = json.loads(m_json.group(0))
+                            h_tr = [str(x).replace("|", "").replace(",", "").strip() for x in (obj.get("home") or []) if str(x).strip()][:11]
+                            a_tr = [str(x).replace("|", "").replace(",", "").strip() for x in (obj.get("away") or []) if str(x).strip()][:11]
+                            if _is_valid_ko_lineup(h_src, h_tr) and _is_valid_ko_lineup(a_src, a_tr):
+                                # 일부 선수만 영문으로 남은 경우 개별 GTX 보정
+                                h_final = [
+                                    (x if re.search(r"[가-힣]", x) else _translate_names_list_gtx([x])[0])
+                                    for x in h_tr
+                                ] if h_src else []
+                                a_final = [
+                                    (x if re.search(r"[가-힣]", x) else _translate_names_list_gtx([x])[0])
+                                    for x in a_tr
+                                ] if a_src else []
+                                res = (h_final, a_final)
+                                _LINEUP_KO_MEM_CACHE[sig] = res
+                                return res
+                        break
+                    elif resp.status_code == 429:
+                        _EXHAUSTED_BATCH_MODELS.add(model_id)
+                        break
+                    elif resp.status_code == 400:
+                        continue
+                    else:
+                        print(f"⚠️ [선발 한글 번역] {model_id} HTTP {resp.status_code} -> 다음 모델 시도")
+                        break
+                except Exception as e:
+                    print(f"⚠️ [선발 한글 번역] {model_id} 오류: {e}")
+                    break
 
-    prompt = (
-        "아래 축구 경기 공식 선발 명단을 반드시 한글(한국 스포츠 중계 표기, 외국 선수는 성 위주, 한국·일본 선수는 풀네임)로 번역해줘. "
-        "절대 영문 알파벳을 그대로 출력하지 마.\n"
-        f"- 홈팀({home_ko}): {', '.join(h_names)}\n"
-        f"- 원정팀({away_ko}): {', '.join(a_names)}\n"
-        '- 반드시 아래 JSON 형식으로만 답해: {"home": ["한글선수1", ...], "away": ["한글선수1", ...]}'
-    )
-    for model_id in GEMINI_MODEL_CHAIN:
-        if model_id in _EXHAUSTED_BATCH_MODELS:
-            continue
-        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
-        base_cfg: Dict[str, Any] = {"temperature": 0.0, "maxOutputTokens": 2048}
-        if "gemini-4" in model_id or "3.8" in model_id:
-            base_cfg["thinkingConfig"] = {"thinkingLevel": "low"}
-        elif "2.5-flash" in model_id:
-            base_cfg["thinkingConfig"] = {"thinkingBudget": 0}
-        cfgs_to_try = [
-            {**base_cfg, "responseMimeType": "application/json"},
-            dict(base_cfg),
-        ]
-        for gen_cfg in cfgs_to_try:
-            try:
-                resp = requests.post(
-                    endpoint,
-                    json={
-                        "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": gen_cfg,
-                    },
-                    timeout=25,
-                )
-                if resp.status_code == 200:
-                    cands = resp.json().get("candidates", [])
-                    parts = cands[0].get("content", {}).get("parts", []) if cands else []
-                    # thinking 모델의 내부 사고 파트(thought: true) 제외 후 최종 텍스트만 추출
-                    non_thought = [p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought")]
-                    raw_txt = "".join(non_thought if non_thought else [p.get("text", "") for p in parts if isinstance(p, dict)]).strip()
-                    m_json = re.search(r"\{[\s\S]*\}", raw_txt)
-                    if m_json:
-                        obj = json.loads(m_json.group(0))
-                        h_tr = [str(x).replace("|", "").replace(",", "").strip() for x in (obj.get("home") or []) if str(x).strip()]
-                        a_tr = [str(x).replace("|", "").replace(",", "").strip() for x in (obj.get("away") or []) if str(x).strip()]
-                        h_ok = (not h_names) or any(re.search(r"[가-힣]", x) for x in h_tr)
-                        a_ok = (not a_names) or any(re.search(r"[가-힣]", x) for x in a_tr)
-                        if h_ok and a_ok and (h_tr or a_tr):
-                            res = (h_tr[:11] if h_tr else h_names[:11], a_tr[:11] if a_tr else a_names[:11])
-                            _LINEUP_KO_MEM_CACHE[sig] = res
-                            return res
-                    break
-                elif resp.status_code == 429:
-                    _EXHAUSTED_BATCH_MODELS.add(model_id)
-                    break
-                elif resp.status_code == 400:
-                    continue
-                else:
-                    print(f"⚠️ [선발 한글 번역] {model_id} HTTP {resp.status_code} -> 다음 모델 시도")
-                    break
-            except Exception as e:
-                print(f"⚠️ [선발 한글 번역] {model_id} 오류: {e}")
-                break
-    return h_names[:11], a_names[:11]
+    # Gemini 키 부재·전 모델 실패·429 한도 초과 시 무료 Google Translate 자동 폴백
+    h_fb = _translate_names_list_gtx(h_src) if h_src else []
+    a_fb = _translate_names_list_gtx(a_src) if a_src else []
+    if _is_valid_ko_lineup(h_src, h_fb) and _is_valid_ko_lineup(a_src, a_fb):
+        res = (h_fb, a_fb)
+        _LINEUP_KO_MEM_CACHE[sig] = res
+        return res
+    return h_fb or h_src, a_fb or a_src
+
+
+def _repair_english_lineup_ko(ext_text: str, team_ko: str) -> str:
+    """기존 시트에 영문으로 저장된 '선발확정:' 구간이 남아있으면 자동으로 한글 번역해 복구"""
+    if not ext_text or "선발확정:" not in ext_text:
+        return ext_text
+    if "<<EN>>" in ext_text:
+        ko_part, en_part = ext_text.split("<<EN>>", 1)
+    else:
+        ko_part, en_part = ext_text, ""
+    m = re.search(r"(📋\s*선발확정:\s*)([^/]+)", ko_part)
+    if not m:
+        return ext_text
+    prefix, names_str = m.group(1), m.group(2).strip()
+    if re.search(r"[가-힣]", names_str):
+        return ext_text
+    raw_names = [n.strip() for n in names_str.split(",") if n.strip()]
+    if not raw_names:
+        return ext_text
+    ko_names, _ = _translate_lineup_names_ko(team_ko, "", raw_names, [])
+    if not _is_valid_ko_lineup(raw_names, ko_names):
+        return ext_text
+    new_ko_part = ko_part[:m.start()] + f"{prefix}{', '.join(ko_names)}" + ko_part[m.end():]
+    return f"{new_ko_part}<<EN>>{en_part}" if "<<EN>>" in ext_text else new_ko_part
 
 
 ISSUE_INCLUDE_KW = (
@@ -3346,6 +3432,8 @@ def run_team_issue_sync() -> int:
             h_ext = _append_bilingual_lineup(h_ext, h_xi_ko, h_xi_en)
         if a_xi_ko or a_xi_en:
             a_ext = _append_bilingual_lineup(a_ext, a_xi_ko, a_xi_en)
+        h_ext = _repair_english_lineup_ko(h_ext, item["home"])
+        a_ext = _repair_english_lineup_ko(a_ext, item["away"])
 
         issue_text = _build_quant_tactical_issue(
             item["home"], item["away"], h_stats, a_stats, h_ext, a_ext, hours_to_ko=item["hrs_to_ko"]
