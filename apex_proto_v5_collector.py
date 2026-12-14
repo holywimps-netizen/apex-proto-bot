@@ -1226,7 +1226,8 @@ def run_sheet_sync_scan() -> int:
     sot_updated_count = 0
     xg_updated_count = 0
 
-    print(f"\n[{_now_kst().strftime('%H:%M:%S')}] ▶ 구글 시트 무결성 스캔 및 수리 시작 (총 {len(all_values)-1}개 행 점검)...")
+    now_kst = _now_kst()
+    print(f"\n[{now_kst.strftime('%H:%M:%S')}] ▶ 구글 시트 무결성 스캔 및 수리 시작 (총 {len(all_values)-1}개 행 점검)...")
     club_history = _build_club_schedule_history(all_values)
 
     for row_idx in range(2, len(all_values) + 1):
@@ -1251,6 +1252,11 @@ def run_sheet_sync_scan() -> int:
         curr_al = row[37].strip() if len(row) > 37 else ""
 
         kdt = _parse_kst_dt(row[2].strip())
+        ao_upper = curr_ao.upper()
+        # ★ 킥오프 시각 경과 또는 LIVE/FINAL 상태 경기는 모든 퀀트 지표(승률·Elo·유효슈팅·xG·휴식시간 등) 100% 동결
+        if ao_upper.startswith("FINAL|") or ao_upper.startswith("LIVE|") or (kdt is not None and kdt <= now_kst):
+            continue
+
         is_amatch_row = any(k in league.lower() for k in ("nations", "world cup", "qual", "euro", "asian", "copa", "friendly", "international"))
         real_rest_h = 96.0 if is_amatch_row else _calc_club_rest_hours(home_team, kdt, club_history)
         real_rest_a = 96.0 if is_amatch_row else _calc_club_rest_hours(away_team, kdt, club_history)
