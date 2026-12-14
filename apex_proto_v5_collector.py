@@ -50,8 +50,8 @@ MAPPING_SHEET_NAME = "팀명_매핑사전"     # 사이트별 팀명 표준화 �
 SERVICE_ACCOUNT_FILE = "service_account.json"  # 구글 클라우드 서비스 계정 JSON 키 경로
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()  # ★ Google AI Studio에서 발급받은 Gemini API 키를 여기에 입력하세요!
 GEMINI_MODEL_CHAIN = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
-USE_GOOGLE_SEARCH_GROUNDING = True  # 하이브리드 3단계: 24h 골든타임만 유료 그라운딩, 48h·6h는 무료 한·영 RSS+본문추출+Flash Lite 배치
-GROUNDING_ONLY_STAGES = {"24h"}     # 유료 구글 검색 그라운딩 허용 단계 (월 1만원 예산 최적화)
+USE_GOOGLE_SEARCH_GROUNDING = True  # 크롤링 우선 하이브리드: 전 구간(48h·24h·6h) 무료 기사 전문 크롤링+상세 요약 우선, 24h에서 부실·누락 경기만 그라운딩 구제
+GROUNDING_ONLY_STAGES = {"24h"}     # 그라운딩 구제 허용 단계 (빈약·실패 경기 선별 호출로 비용 최소화)
 GROUNDING_DAILY_HARD_CAP = 50       # 하루 유료 그라운딩 최대 경기 수 안전 상한 (주말 피크 커버 + 폭주 원천 차단)
 AI_ISSUE_CACHE_FILE = "team_issue_ai_cache.json"
 ODDS_API_KEY = os.environ.get("ODDS_API_KEY", "").strip()
@@ -3026,31 +3026,31 @@ def _ask_gemini_grounded_match_issue(item: Dict[str, Any]) -> Tuple[str, str, bo
     )
 
     prompt = (
-        f"축구 경기 [{league} | {date_str}] {home_en}({h_ko}) vs {away_en}({a_ko})의 최신 팀 뉴스를 구글 검색으로 조사해, "
-        f"승부 판단에 실제로 영향을 주는 핵심 정보만 팀별로 한국어 1줄씩 요약해줘.\n"
+        f"축구 경기 [{league} | {date_str}] {home_en}({h_ko}) vs {away_en}({a_ko})의 최신 팀 뉴스·기자회견 기사를 구글 검색으로 조사해, "
+        f"승부 판단에 실제로 영향을 주는 핵심 정보를 팀별로 충실하게 한국어 2~3문장씩 정리해줘.\n"
         f"- 시점: {stage_hint}\n"
         "- 핵심 요약 우선순위 (중요도 순):\n"
-        "  1) 핵심 주전 확정 결장·부상·징계 (반드시 구체적인 선수 한글명과 부상 부위/징계 사유 명시)\n"
-        "  2) 주전 선수 부상 복귀·출전 불투명(의심) 여부 및 예상 선발 핵심 변화\n"
-        "  3) 감독 기자회견 핵심 변수(로테이션 예고, 전술 변화 등)\n"
+        "  1) 핵심 주전 확정 결장·부상·징계 (반드시 구체적인 선수 한글명과 부상 부위/징계 사유/예상 복귀 시점 명시)\n"
+        "  2) 주전 선수 부상 복귀·출전 불투명(막판 체력 테스트) 여부 및 예상 대체 선발 변화\n"
+        "  3) 감독 기자회견 핵심 변수(로테이션 예고, 전술·포메이션 변화, 체력 관리 등)\n"
         "- 절대 금지 및 고품질 요약 규칙:\n"
-        "  1) 독자가 원문 기사를 클릭하지 않고도 핵심 내용을 완전히 파악할 수 있게 써. 기사 제목만 옮기거나 '라인업·통계·실시간 중계' 같은 껍데기 문구는 절대 금지.\n"
-        "  2) 반드시 기사 본문 속 구체적인 선수 이름·부상 부위/징계 사유·결장/복귀/출전불투명 여부·대체 선발이나 전술 변화까지 빠짐없이 정리해.\n"
-        "  3) 제3의 팀(다른 경기·과거 리그 경기 결과 리뷰 등) 소식, 이적 루머, 배당/승부 예측은 100% 버려.\n"
-        "  4) 반드시 '아이콘 [팀 한글명] 핵심 내용' 형식으로 작성해 (팀당 65~150자, 문장이 자연스럽게 완결되도록).\n"
-        "     예시: 🏥 [맨체스터 시티] 로드리(무릎 십자인대)·코바치치(종아리) 결장 확정으로 중원 공백이 크며, 포든은 팀 훈련 복귀로 선발 출전이 유력함\n"
-        "     예시: 🔄 [풀럼] 안데르센 경고 누적 결장 대신 바시 선발 예상, 히메네스는 컨디션 회복으로 최전방 복귀 전망\n"
+        "  1) 독자가 원문 기사를 클릭하지 않고도 결장자·복귀자·선발 윤곽을 완전히 파악할 수 있게 작성해. 선수 이름만 짧게 나열하고 끝내거나 '라인업·통계·중계' 같은 껍데기 문구는 절대 금지.\n"
+        "  2) 기사 본문 속 구체적인 선수명·부상 부위/징계 사유·결장/복귀/출전불투명 여부·대체 선발이나 전술 영향까지 빠짐없이 정리해.\n"
+        "  3) 제3의 팀(다른 경기·과거 경기 리뷰 등) 소식, 이적 루머, 배당/승부 예측은 100% 버려.\n"
+        "  4) 반드시 '아이콘 [팀 한글명] 상세 핵심 내용' 형식으로 작성해 (팀당 140~320자, 2~3문장으로 자연스럽게 완결).\n"
+        "     예시: 🏥 [맨체스터 시티] 로드리(무릎 십자인대)와 코바치치(종아리 부상)가 결장 확정되며 중원 공백이 불가피하고, 디아스는 막판 체력 테스트 후 출전 여부가 결정된다. 다만 포든이 팀 훈련에 정상 복귀해 선발 출전이 유력하며, 3선은 귄도안·누네스 조합 가동이 예상된다.\n"
+        "     예시: 🔄 [풀럼] 주전 센터백 안데르센이 경고 누적으로 결장해 바시·디옵 조합이 대신 선발 출전할 전망이다. 반면 공격수 히메네스는 경미한 타박상에서 회복해 최전방 선발 복귀가 유력하며, 실바 감독은 강한 전방 압박 유지를 예고했다.\n"
         "  5) 구체적으로 확인된 선수·감독 이슈가 없는 팀은 억지로 지어내지 말고 반드시 빈 문자열(\"\")로 비워둬.\n"
-        "  6) home_en, away_en에는 위 home, away와 동일한 핵심 사실을 원문 없이도 이해되도록 자연스러운 영어 1~2문장('아이콘 [English Team Name] self-contained summary', 70~165 chars)으로 반드시 함께 작성해 (이슈가 없으면 빈 문자열).\n"
+        "  6) home_en, away_en에는 위 home, away와 동일한 핵심 사실을 원문 없이도 이해되도록 자연스러운 영어 2~3문장('아이콘 [English Team Name] detailed self-contained summary', 160~360 chars)으로 반드시 함께 작성해 (이슈가 없으면 빈 문자열).\n"
         "- 출력 형식: 다른 설명 없이 오직 아래 JSON 객체만 출력해.\n"
-        '{"home": "홈팀 한국어 1줄 요약 또는 빈 문자열", "away": "원정팀 한국어 1줄 요약 또는 빈 문자열", "home_en": "Home team concise English 1-line summary or empty string", "away_en": "Away team concise English 1-line summary or empty string"}'
+        '{"home": "홈팀 한국어 2~3문장 상세 요약 또는 빈 문자열", "away": "원정팀 한국어 2~3문장 상세 요약 또는 빈 문자열", "home_en": "Home team detailed English 2-3 sentence summary or empty string", "away_en": "Away team detailed English 2-3 sentence summary or empty string"}'
     )
 
     for model_id in GEMINI_MODEL_CHAIN:
         if model_id in _EXHAUSTED_GEMINI_MODELS:
             continue
         endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
-        gen_cfg = {"temperature": 0.1, "maxOutputTokens": 2048}
+        gen_cfg = {"temperature": 0.1, "maxOutputTokens": 3072}
         if "gemini-4" in model_id or "3.8" in model_id:
             gen_cfg["thinkingConfig"] = {"thinkingLevel": "low"}
         payload = {
@@ -3198,24 +3198,26 @@ def _ask_gemini_batch_issues(batch_items: List[Dict[str, Any]]) -> Dict[str, Tup
     for it in batch_items:
         h_ko = _to_ko_search_name(it["home"])
         a_ko = _to_ko_search_name(it["away"])
-        h_cands = " / ".join(it["h_cands"][:4]) if it["h_cands"] else "없음"
-        a_cands = " / ".join(it["a_cands"][:4]) if it["a_cands"] else "없음"
+        h_cands = "\n    * ".join(it["h_cands"][:6]) if it["h_cands"] else "없음"
+        a_cands = "\n    * ".join(it["a_cands"][:6]) if it["a_cands"] else "없음"
         match_blocks.append(
             f'[KEY: {it["cache_key"]}] [{it.get("league", "")} | {it.get("date_str", "")}] {it["home"]}({h_ko}) vs {it["away"]}({a_ko})\n'
-            f'  - 홈 후보: {h_cands}\n'
-            f'  - 원정 후보: {a_cands}'
+            f'  - 홈 원문·뉴스 후보:\n    * {h_cands}\n'
+            f'  - 원정 원문·뉴스 후보:\n    * {a_cands}'
         )
 
     prompt_batch = (
-        "아래 축구 경기들의 최신 뉴스 후보(제목+본문요약)에서 실제 이번 경기의 부상·결장·징계·복귀·감독·예상 선발 이슈만 골라, 독자가 원문을 클릭하지 않고도 핵심을 알 수 있게 한국어 1줄(60~140자)과 영어 1줄(65~155자)로 완결 요약해줘.\n"
+        "아래 축구 경기들의 기사 전문 발췌와 최신 뉴스 후보에서 실제 이번 경기의 부상·결장·징계·복귀·출전 불투명·예상 대체 선발·감독 기자회견 변수를 빠짐없이 추출해, "
+        "독자가 원문을 클릭하지 않고도 팀 상황을 입체적으로 파악할 수 있게 한국어 2~3문장(140~320자)과 영어 2~3문장(160~360자)으로 충실하게 정리해줘.\n"
         "- 필수 규칙:\n"
-        "  1) 반드시 '아이콘 [실제 소속팀 한글명] 핵심 내용' 형식으로 작성해. (예: 🏥 [바이에른 뮌헨] 김민재 햄스트링 부상 결장 / 👔 [바이에른 뮌헨] 콤파니 감독 한 달 만에 복귀)\n"
-        "  2) 반드시 해당 경기의 두 팀(홈팀 또는 원정팀) 소속 선수·감독의 이슈만 채택해. 제3의 팀(예: 다음 주 챔스 상대인 나폴리 등) 선수·감독 소식이나 다른 대회 경기 뉴스는 무조건 버려! 대괄호 [팀명]에는 오직 이 경기의 홈팀 또는 원정팀 이름만 들어가야 해.\n"
-        "  3) 이적 루머, 배당 예측, 무관한 기사는 버리고, 확인된 이슈가 없으면 빈 문자열(\"\")로 비워둬.\n"
+        "  1) 반드시 '아이콘 [실제 소속팀 한글명] 상세 내용' 형식으로 작성해. 선수 이름만 짧게 나열하고 끝내지 말고, 기사에 나온 부상 부위·징계 사유·복귀/출전불투명 여부·대체 선발·감독 발언까지 구체적으로 담아라.\n"
+        "     예시: 🏥 [바이에른 뮌헨] 김민재(아킬레스건 관리)와 이토(중족골 부상)의 결장이 유력해 수비진 로테이션이 불가피하다. 다만 무시알라가 팀 훈련에 정상 합류해 선발 복귀 가능성이 높으며, 다이어·우파메카노 센터백 조합 가동이 예상된다.\n"
+        "  2) 반드시 해당 경기의 두 팀(홈팀 또는 원정팀) 소속 선수·감독의 이슈만 채택해. 제3의 팀 소식이나 다른 대회 경기 리뷰는 무조건 버려! 대괄호 [팀명]에는 오직 이 경기의 홈팀 또는 원정팀 이름만 들어가야 해.\n"
+        "  3) 이적 루머, 배당 예측, 무관한 기사는 버리고, 원문에 확인된 이슈가 없으면 억지로 지어내지 말고 빈 문자열(\"\")로 비워둬.\n"
         "  4) 두 이슈가 같은 내용이면 중복 작성하지 말고 한쪽은 빈 문자열(\"\")로 비워둬.\n"
-        "  5) home_en, away_en에는 위 home, away와 동일한 내용을 간결한 영어 1줄('아이콘 [English Team Name] key facts', 35~100 chars)로 함께 작성해 (이슈가 없으면 빈 문자열).\n"
+        "  5) home_en, away_en에는 위 home, away와 동일한 구체적 사실을 자연스러운 영어 2~3문장('아이콘 [English Team Name] detailed key facts', 160~360 chars)으로 함께 작성해 (이슈가 없으면 빈 문자열).\n"
         "  6) 반드시 아래 JSON 객체 형식으로만 답해 (키는 입력된 KEY 그대로 사용):\n"
-        '  {"KEY값": {"home": "홈 한국어 1줄 또는 빈 문자열", "away": "원정 한국어 1줄 또는 빈 문자열", "home_en": "Home English 1-line or empty", "away_en": "Away English 1-line or empty"}, ...}\n\n'
+        '  {"KEY값": {"home": "홈 한국어 2~3문장 상세 요약 또는 빈 문자열", "away": "원정 한국어 2~3문장 상세 요약 또는 빈 문자열", "home_en": "Home English 2-3 sentence summary or empty", "away_en": "Away English 2-3 sentence summary or empty"}, ...}\n\n'
         + "\n".join(match_blocks)
     )
 
@@ -3224,9 +3226,9 @@ def _ask_gemini_batch_issues(batch_items: List[Dict[str, Any]]) -> Dict[str, Tup
             continue
         endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
         gen_configs = (
-            [{"temperature": 0.1, "maxOutputTokens": 4096, "responseMimeType": "application/json", "thinkingConfig": {"thinkingLevel": "LOW"}}, {"temperature": 0.1, "maxOutputTokens": 4096, "responseMimeType": "application/json"}]
+            [{"temperature": 0.1, "maxOutputTokens": 8192, "responseMimeType": "application/json", "thinkingConfig": {"thinkingLevel": "LOW"}}, {"temperature": 0.1, "maxOutputTokens": 8192, "responseMimeType": "application/json"}]
             if "gemini-4" in model_id
-            else [{"temperature": 0.1, "maxOutputTokens": 4096, "responseMimeType": "application/json"}]
+            else [{"temperature": 0.1, "maxOutputTokens": 8192, "responseMimeType": "application/json"}]
         )
         for gen_cfg in gen_configs:
             try:
@@ -3248,8 +3250,8 @@ def _ask_gemini_batch_issues(batch_items: List[Dict[str, Any]]) -> Dict[str, Tup
                             ck = it["cache_key"]
                             val = parsed_obj.get(ck)
                             if isinstance(val, dict):
-                                h_s = str(val.get("home", "")).replace("|", "·").replace(",", "·").replace("\n", " ").strip()
-                                a_s = str(val.get("away", "")).replace("|", "·").replace(",", "·").replace("\n", " ").strip()
+                                h_s = str(val.get("home", "")).replace("|", "·").replace("\n", " ").strip()
+                                a_s = str(val.get("away", "")).replace("|", "·").replace("\n", " ").strip()
                                 h_en = str(val.get("home_en", "")).replace("|", "·").replace("\n", " ").strip()
                                 a_en = str(val.get("away_en", "")).replace("|", "·").replace("\n", " ").strip()
                                 h_ko_n = _to_ko_search_name(it["home"])
@@ -3311,8 +3313,8 @@ def _ask_gemini_batch_issues(batch_items: List[Dict[str, Any]]) -> Dict[str, Tup
     return {}
 
 
-def _extract_article_body_excerpt(url: str, max_chars: int = 1800) -> str:
-    """무료 뉴스·프리뷰 기사 원문에서 부상·결장·기자회견 핵심 문단만 가볍게 추출 (차단/지연 시 즉시 스킵)"""
+def _extract_article_body_excerpt(url: str, max_chars: int = 3500) -> str:
+    """무료 뉴스·프리뷰 기사 원문 HTML에서 부상·결장·기자회견·예상선발 전문 문단 추출 (차단/지연 시 즉시 스킵)"""
     if not url or not url.startswith("http"):
         return ""
     try:
@@ -3320,29 +3322,36 @@ def _extract_article_body_excerpt(url: str, max_chars: int = 1800) -> str:
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
             "Accept-Language": "en-US,en;q=0.9,ko;q=0.8",
         }
-        resp = requests.get(url, timeout=5, headers=headers, allow_redirects=True)
+        resp = requests.get(url, timeout=6, headers=headers, allow_redirects=True)
         if resp.status_code != 200 or not resp.text or len(resp.text) < 500:
             return ""
         cleaned = re.sub(r"<(script|style|noscript|header|footer|nav|aside)[^>]*>.*?</\1>", " ", resp.text, flags=re.S | re.I)
-        raw_paras = re.findall(r"<p[^>]*>(.*?)</p>", cleaned, flags=re.S | re.I)
+        raw_paras = re.findall(r"<(?:p|li)[^>]*>(.*?)</(?:p|li)>", cleaned, flags=re.S | re.I)
         key_pat = re.compile(
-            r"(injur|ruled out|suspend|doubt|miss|absent|return|fit|recover|hamstring|knee|ankle|calf|muscle|illness|flu|lineup|starting|press conference|manager|boss|coach|squad|부상|결장|징계|퇴장|복귀|출전|불투명|기자회견|감독|선발|로테이션)",
+            r"(injur|ruled out|suspend|doubt|miss|absent|return|fit|recover|hamstring|knee|ankle|calf|muscle|thigh|groin|shoulder|back|illness|flu|lineup|starting|predicted xi|probable|press conference|manager|boss|coach|squad|bench|rotate|rotation|yellow card|red card|ban|부상|결장|징계|퇴장|복귀|출전|불투명|기자회견|감독|선발|로테이션|훈련|회복)",
             re.I,
         )
         priority_paras: List[str] = []
         fallback_paras: List[str] = []
+        seen_p: set = set()
         for p in raw_paras:
             txt = html.unescape(re.sub(r"<[^>]+>", " ", p))
             txt = re.sub(r"\s+", " ", txt).strip()
-            if len(txt) < 45 or len(txt) > 900:
+            if len(txt) < 35 or len(txt) > 1600:
                 continue
-            if any(junk in txt.lower() for junk in ("cookie", "subscribe", "sign up", "all rights reserved", "privacy policy", "javascript")):
+            low = txt.lower()
+            if low in seen_p:
                 continue
+            if any(junk in low for junk in ("cookie", "subscribe", "sign up", "all rights reserved", "privacy policy", "javascript", "terms of use", "advertise with us")):
+                continue
+            seen_p.add(low)
             if key_pat.search(txt):
                 priority_paras.append(txt)
-            elif len(fallback_paras) < 3:
+            elif len(fallback_paras) < 8:
                 fallback_paras.append(txt)
-        chosen = priority_paras[:6] if priority_paras else fallback_paras[:3]
+        chosen = priority_paras[:18] if priority_paras else fallback_paras[:8]
+        if priority_paras and len(priority_paras) < 4 and fallback_paras:
+            chosen = priority_paras + fallback_paras[:4]
         joined = " ".join(chosen).replace("|", "·").replace("\n", " ").strip()
         return joined[:max_chars]
     except Exception:
@@ -3401,7 +3410,7 @@ def _collect_rss_candidates(team_name: str, opponent_name: str = "") -> Tuple[Li
                     if d_el is not None and d_el.text:
                         dc = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", d_el.text))).strip()
                         if dc and dc[:25].lower() != raw_t[:25].lower():
-                            desc_txt = f" ({dc[:180]})"
+                            desc_txt = f" ({dc[:300]})"
                     seen_titles.add(raw_t.lower())
                     entries.append(f"{raw_t}{desc_txt}")
                     if l_el is not None and l_el.text:
@@ -3410,9 +3419,9 @@ def _collect_rss_candidates(team_name: str, opponent_name: str = "") -> Tuple[Li
                         real_link = qs.get("url", [raw_link])[0]
                         if not first_url and real_link.startswith("http"):
                             first_url = real_link
-                        if real_link.startswith("http") and len(body_candidate_urls) < 2:
+                        if real_link.startswith("http") and real_link not in body_candidate_urls and len(body_candidate_urls) < 5:
                             body_candidate_urls.append(real_link)
-                if len(entries) >= 3:
+                if len(entries) >= 5 and len(body_candidate_urls) >= 3:
                     break
         except Exception:
             pass
@@ -3453,14 +3462,24 @@ def _collect_rss_candidates(team_name: str, opponent_name: str = "") -> Tuple[Li
         except Exception:
             pass
 
-    # 3) 상위 Bing 직링크 프리뷰·부상 기사 1건의 원문 핵심 문단(최대 1,800자) 무료 추출!
-    for cand_url in body_candidate_urls[:2]:
-        excerpt = _extract_article_body_excerpt(cand_url, max_chars=1800)
-        if excerpt and len(excerpt) >= 120:
-            entries.insert(0, f"[원문핵심발췌] {excerpt}")
-            break
+    # 3) 상위 Bing 직링크 프리뷰·부상 기사 최대 2건의 전문(각 최대 3,500자, 총 최대 7,000자) 무료 추출!
+    extracted_bodies: List[str] = []
+    seen_domains: set = set()
+    for cand_url in body_candidate_urls[:5]:
+        dom = urllib.parse.urlparse(cand_url).netloc.lower().replace("www.", "")
+        if dom and dom in seen_domains and len(extracted_bodies) >= 1:
+            continue
+        excerpt = _extract_article_body_excerpt(cand_url, max_chars=3500)
+        if excerpt and len(excerpt) >= 140:
+            extracted_bodies.append(f"[원문전문#{len(extracted_bodies)+1}] {excerpt}")
+            if dom:
+                seen_domains.add(dom)
+            if len(extracted_bodies) >= 2:
+                break
+    for eb in reversed(extracted_bodies):
+        entries.insert(0, eb)
 
-    return entries[:6], first_url
+    return entries[:8], first_url
 
 
 def run_team_issue_sync() -> int:
@@ -3604,7 +3623,7 @@ def run_team_issue_sync() -> int:
     use_grounding_now = bool(USE_GOOGLE_SEARCH_GROUNDING and GEMINI_API_KEY.strip() and not _GROUNDING_DISABLED and not _ALL_GEMINI_DISABLED)
     today_gcnt_key = f"__gcnt_{now.strftime('%Y%m%d')}__"
     daily_grounding_used = int(sheet_stage_map.get(today_gcnt_key, 0) or 0)
-    print(f"▶ [팀 이슈 수집] 50시간 이내 대상 {len(within_48h_rows)}경기 점검 중... (모드: {'하이브리드 3단계 [48h 무료본문RSS / 24h 유료그라운딩 / 6h 당일속보+ESPN선발] | 금일 그라운딩 ' + str(daily_grounding_used) + '/' + str(GROUNDING_DAILY_HARD_CAP) if use_grounding_now else '무료 한·영 RSS+본문 AI 요약'})")
+    print(f"▶ [팀 이슈 수집] 50시간 이내 대상 {len(within_48h_rows)}경기 점검 중... (모드: {'크롤링 우선 하이브리드 [전구간 기사전문 크롤링+상세요약 -> 24h 부실경기만 그라운딩 구제] | 금일 그라운딩 ' + str(daily_grounding_used) + '/' + str(GROUNDING_DAILY_HARD_CAP) if use_grounding_now else '무료 기사전문 크롤링+상세 AI 요약'})")
 
     # 1-a: ESPN 무료 공식 라인업/부상 조회 + 단계별 캐시 확인 (48h / 24h / 5h)
     for idx, league, home_team, away_team, slug, curr_ap, kdt, hrs_to_ko in within_48h_rows:
@@ -3671,101 +3690,52 @@ def run_team_issue_sync() -> int:
                 sheet_stage_map[cache_key] = stage
                 sheet_stage_dirty = True
         elif hrs_to_ko > 0 and ("선발확정:" not in h_ext or "선발확정:" not in a_ext):
-            # 하이브리드 3단계 라우팅:
-            # - 24h(기자회견 골든타임): 유료 구글 검색 그라운딩 (일일 하드캡 이내)
-            # - 6h인데 기존 AP가 완전히 비어있는 비상 경기: 1회 그라운딩 구제 허용
-            # - 48h 및 이미 24h 브리핑이 있는 6h: 무료 한·영 RSS+본문추출+Flash Lite 배치 요약 (그라운딩 비용 0원!)
-            allow_grounding_for_stage = (
+            # 크롤링 우선 하이브리드 3단계 라우팅:
+            # 1) 모든 신규/단계전환 경기(48h·24h·6h)는 먼저 무료 기사 전문 크롤링 + 순수 토큰 상세 요약 실행
+            # 2) 그중 24h(또는 6h 비상 빈칸)인데 한 팀이라도 비었거나 55자 미만 부실한 경기만 선별해 그라운딩 구제!
+            item_obj["allow_grounding_rescue"] = bool(
                 use_grounding_now
                 and (
                     stage in GROUNDING_ONLY_STAGES
                     or (stage == "6h" and not _has_real_issue_text(curr_ap))
                 )
             )
-            if allow_grounding_for_stage:
-                grounding_todo.append(item_obj)
-            else:
-                if stage == "6h" and _has_real_issue_text(curr_ap):
-                    # 6h 단계에서는 24h 유료 그라운딩으로 쌓아둔 핵심 브리핑을 우선 보존하고, 무료 RSS는 당일 추가 보강용으로만 실행
-                    prev_h_keep, prev_a_keep = _split_existing_ap(curr_ap)
-                    item_obj["ai_h"] = prev_h_keep
-                    item_obj["ai_a"] = prev_a_keep
-                rss_fallback_rows.append(item_obj)
+            if stage == "6h" and _has_real_issue_text(curr_ap):
+                # 6h 단계에서는 24h에서 쌓아둔 상세 브리핑을 기준선으로 보존하고, 당일 크롤링이 더 풍부할 때만 보강
+                prev_h_keep, prev_a_keep = _split_existing_ap(curr_ap)
+                item_obj["ai_h"] = prev_h_keep
+                item_obj["ai_a"] = prev_a_keep
+            rss_fallback_rows.append(item_obj)
 
         active_items.append(item_obj)
 
-    # 2단계-A: 유료 구글 검색 그라운딩 병렬 실행 (신규/단계전환 경기만 1회 호출)
-    batch_results: Dict[str, Tuple[str, str]] = {}
-    if use_grounding_now and grounding_todo:
-        # 킥오프가 가장 임박한 경기부터 우선 처리하고, 일일 하드캡(GROUNDING_DAILY_HARD_CAP)으로 과금 폭주 원천 차단
-        grounding_todo.sort(key=lambda x: x.get("hrs_to_ko", 999.0))
-        remaining_daily = max(0, GROUNDING_DAILY_HARD_CAP - daily_grounding_used)
-        if remaining_daily <= 0:
-            print(f"🛡️ [그라운딩 일일 상한 도달] 금일 {daily_grounding_used}/{GROUNDING_DAILY_HARD_CAP}경기 완료 -> 남은 {len(grounding_todo)}경기는 무료 한·영 RSS+본문 AI 요약으로 전환")
-            rss_fallback_rows.extend(grounding_todo)
-            grounding_todo = []
-        elif len(grounding_todo) > min(25, remaining_daily):
-            take_n = min(25, remaining_daily)
-            print(f"▶ [그라운딩 검색] 미적중 {len(grounding_todo)}경기 중 임박 {take_n}경기 실행 (금일 잔여 {remaining_daily}건, 초과분은 무료 RSS+본문 요약)")
-            rss_fallback_rows.extend(grounding_todo[take_n:])
-            grounding_todo = grounding_todo[:take_n]
-        else:
-            print(f"▶ [그라운딩 검색] 24h 골든타임 {len(grounding_todo)}경기 Gemini 검색 실행... (금일 {daily_grounding_used}/{GROUNDING_DAILY_HARD_CAP})")
-    if use_grounding_now and grounding_todo:
-        # 첫 경기로 그라운딩 키 권한 사전 확인 (무료 키면 즉시 RSS 폴백)
-        first_it = grounding_todo[0]
-        fh, fa, ok_first = _ask_gemini_grounded_match_issue(first_it)
-        if ok_first:
-            daily_grounding_used += 1
-            sheet_stage_map[today_gcnt_key] = daily_grounding_used
-            sheet_stage_dirty = True
-            batch_results[first_it["cache_key"]] = (fh, fa)
-            if fh or fa:
-                ai_cache[first_it["cache_key"]] = {
-                    "ver": "v6_grounding",
-                    "stage": first_it["stage"],
-                    "ts": now_ts,
-                    "home": fh,
-                    "away": fa,
-                }
-                ai_cache_dirty = True
-            if not fh or not fa:
-                rss_fallback_rows.append(first_it)
-            rest_todo = grounding_todo[1:]
-            if rest_todo:
-                def _paced_grounding(it_arg):
-                    time.sleep(0.8)
-                    return _ask_gemini_grounded_match_issue(it_arg)
-                with ThreadPoolExecutor(max_workers=2) as pool:
-                    fut_map = {pool.submit(_paced_grounding, it): it for it in rest_todo}
-                    for fut, it in fut_map.items():
-                        try:
-                            gh, ga, ok = fut.result(timeout=90)
-                            if ok:
-                                daily_grounding_used += 1
-                                sheet_stage_map[today_gcnt_key] = daily_grounding_used
-                                sheet_stage_dirty = True
-                                batch_results[it["cache_key"]] = (gh, ga)
-                                if gh or ga:
-                                    ai_cache[it["cache_key"]] = {
-                                        "ver": "v6_grounding",
-                                        "stage": it["stage"],
-                                        "ts": now_ts,
-                                        "home": gh,
-                                        "away": ga,
-                                    }
-                                    ai_cache_dirty = True
-                                if not gh or not ga:
-                                    rss_fallback_rows.append(it)
-                            else:
-                                rss_fallback_rows.append(it)
-                        except Exception:
-                            rss_fallback_rows.append(it)
-        else:
-            # 그라운딩 미지원 키이거나 일시 오류 -> 무료 RSS 배치 요약으로 자동 폴백
-            rss_fallback_rows.extend(grounding_todo)
+    def _briefing_ko_len(txt: str) -> int:
+        if not txt:
+            return 0
+        s = re.sub(r"\s*\[URL:[^\]]+\]", "", str(txt)).strip()
+        if "<<EN>>" in s:
+            s = s.split("<<EN>>", 1)[0].strip()
+        s = re.sub(r"^[^\[]*\[[^\]]+\]\s*", "", s).strip()
+        return len(s)
 
-    # 2단계-B: 무료 RSS 폴백 (그라운딩 비활성/미지원 시에만 작동)
+    def _is_briefing_thin(txt: str) -> bool:
+        if not txt or not _has_real_issue_text(txt):
+            return True
+        return _briefing_ko_len(txt) < 55
+
+    def _pick_richer_briefing(primary: str, secondary: str) -> str:
+        p_ok = bool(primary and _has_real_issue_text(primary))
+        s_ok = bool(secondary and _has_real_issue_text(secondary))
+        if p_ok and not s_ok:
+            return primary
+        if s_ok and not p_ok:
+            return secondary
+        if not p_ok and not s_ok:
+            return ""
+        return secondary if _briefing_ko_len(secondary) >= _briefing_ko_len(primary) + 20 else primary
+
+    # 2단계-A: 전 구간(48h·24h·6h) 무료 기사 전문 크롤링 + 순수 토큰 상세 AI 요약 우선 실행 (그라운딩 비용 0원!)
+    batch_results: Dict[str, Tuple[str, str]] = {}
     if rss_fallback_rows:
         team_opp_map: Dict[str, str] = {}
         for it in rss_fallback_rows:
@@ -3780,14 +3750,14 @@ def run_team_issue_sync() -> int:
                 futs = {t: pool.submit(_collect_rss_candidates, t, team_opp_map[t]) for t in unique_teams}
                 for t, fut in futs.items():
                     try:
-                        rss_by_team[t] = fut.result(timeout=18)
+                        rss_by_team[t] = fut.result(timeout=22)
                     except Exception:
                         rss_by_team[t] = ([], "")
         gemini_todo: List[Dict[str, Any]] = []
         for it in rss_fallback_rows:
             h_cands, h_url = rss_by_team.get(it["home"], ([], ""))
             a_cands, a_url = rss_by_team.get(it["away"], ([], ""))
-            rss_sig = "v5|" + "|".join(h_cands + a_cands)
+            rss_sig = "v6_full|" + "|".join(h_cands + a_cands)
             cached_entry = ai_cache.get(it["cache_key"])
             cache_valid = (
                 isinstance(cached_entry, dict)
@@ -3798,9 +3768,8 @@ def run_team_issue_sync() -> int:
             )
             if GEMINI_API_KEY.strip():
                 if cache_valid:
-                    prev_gh, prev_ga = batch_results.get(it["cache_key"], ("", ""))
-                    ch = prev_gh or cached_entry.get("home", "")
-                    ca = prev_ga or cached_entry.get("away", "")
+                    ch = _pick_richer_briefing(it.get("ai_h", ""), cached_entry.get("home", ""))
+                    ca = _pick_richer_briefing(it.get("ai_a", ""), cached_entry.get("away", ""))
                     batch_results[it["cache_key"]] = (ch, ca)
                 elif h_cands or a_cands:
                     gemini_todo.append({
@@ -3815,10 +3784,12 @@ def run_team_issue_sync() -> int:
                         "h_url": h_url,
                         "a_url": a_url,
                         "rss_sig": rss_sig,
+                        "prev_h": it.get("ai_h", ""),
+                        "prev_a": it.get("ai_a", ""),
                     })
         if GEMINI_API_KEY.strip() and gemini_todo:
-            for b_i in range(0, len(gemini_todo), 15):
-                chunk = gemini_todo[b_i:b_i + 15]
+            for b_i in range(0, len(gemini_todo), 6):
+                chunk = gemini_todo[b_i:b_i + 6]
                 res_map = _ask_gemini_batch_issues(chunk)
                 for it in chunk:
                     ck = it["cache_key"]
@@ -3828,15 +3799,92 @@ def run_team_issue_sync() -> int:
                             gh = f"{gh} [URL:{it['h_url']}]"
                         if ga and it["a_url"] and "실시간 반영" not in ga and "특이 결장" not in ga and "[URL:" not in ga:
                             ga = f"{ga} [URL:{it['a_url']}]"
-                        prev_gh, prev_ga = batch_results.get(ck, ("", ""))
-                        merged_h = prev_gh or gh
-                        merged_a = prev_ga or ga
+                        merged_h = _pick_richer_briefing(it.get("prev_h", ""), gh)
+                        merged_a = _pick_richer_briefing(it.get("prev_a", ""), ga)
                         batch_results[ck] = (merged_h, merged_a)
                         if merged_h or merged_a:
                             ai_cache[ck] = {"ver": "v7_hybrid_rss", "stage": it.get("stage", "48h"), "sig": it["rss_sig"], "ts": now_ts, "home": merged_h, "away": merged_a}
                             ai_cache_dirty = True
-                if b_i + 15 < len(gemini_todo):
-                    time.sleep(2.5)
+                if b_i + 6 < len(gemini_todo):
+                    time.sleep(1.5)
+
+        # 2단계-B: 선별 그라운딩 구제 (24h/비상 6h 중 크롤링 결과가 비었거나 55자 미만으로 부실한 경기만!)
+        if use_grounding_now:
+            saved_by_crawl = 0
+            for it in rss_fallback_rows:
+                if not it.get("allow_grounding_rescue"):
+                    continue
+                ck = it["cache_key"]
+                cur_h, cur_a = batch_results.get(ck, (it.get("ai_h", ""), it.get("ai_a", "")))
+                if _is_briefing_thin(cur_h) or _is_briefing_thin(cur_a):
+                    grounding_todo.append(it)
+                else:
+                    saved_by_crawl += 1
+            if saved_by_crawl > 0:
+                print(f"💰 [그라운딩 절감] 24h 대상 중 {saved_by_crawl}경기는 무료 기사 전문 요약으로 충분해 그라운딩 스킵!")
+
+    if use_grounding_now and grounding_todo:
+        # 킥오프가 가장 임박한 경기부터 우선 구제하고, 일일 하드캡(GROUNDING_DAILY_HARD_CAP)으로 과금 폭주 원천 차단
+        grounding_todo.sort(key=lambda x: x.get("hrs_to_ko", 999.0))
+        remaining_daily = max(0, GROUNDING_DAILY_HARD_CAP - daily_grounding_used)
+        if remaining_daily <= 0:
+            print(f"🛡️ [그라운딩 일일 상한 도달] 금일 {daily_grounding_used}/{GROUNDING_DAILY_HARD_CAP}경기 완료 -> 남은 {len(grounding_todo)}경기는 전문 크롤링 요약 유지")
+            grounding_todo = []
+        elif len(grounding_todo) > min(25, remaining_daily):
+            take_n = min(25, remaining_daily)
+            print(f"▶ [선별 그라운딩 구제] 부실·누락 {len(grounding_todo)}경기 중 임박 {take_n}경기 실행 (금일 잔여 {remaining_daily}건)")
+            grounding_todo = grounding_todo[:take_n]
+        else:
+            print(f"▶ [선별 그라운딩 구제] 부실·누락 {len(grounding_todo)}경기만 Gemini 검색 보강 실행... (금일 {daily_grounding_used}/{GROUNDING_DAILY_HARD_CAP})")
+    if use_grounding_now and grounding_todo:
+        first_it = grounding_todo[0]
+        fh, fa, ok_first = _ask_gemini_grounded_match_issue(first_it)
+        if ok_first:
+            daily_grounding_used += 1
+            sheet_stage_map[today_gcnt_key] = daily_grounding_used
+            sheet_stage_dirty = True
+            prev_h0, prev_a0 = batch_results.get(first_it["cache_key"], (first_it.get("ai_h", ""), first_it.get("ai_a", "")))
+            mh0 = _pick_richer_briefing(prev_h0, fh)
+            ma0 = _pick_richer_briefing(prev_a0, fa)
+            batch_results[first_it["cache_key"]] = (mh0, ma0)
+            if mh0 or ma0:
+                ai_cache[first_it["cache_key"]] = {
+                    "ver": "v6_grounding",
+                    "stage": first_it["stage"],
+                    "ts": now_ts,
+                    "home": mh0,
+                    "away": ma0,
+                }
+                ai_cache_dirty = True
+            rest_todo = grounding_todo[1:]
+            if rest_todo:
+                def _paced_grounding(it_arg):
+                    time.sleep(0.8)
+                    return _ask_gemini_grounded_match_issue(it_arg)
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    fut_map = {pool.submit(_paced_grounding, it): it for it in rest_todo}
+                    for fut, it in fut_map.items():
+                        try:
+                            gh, ga, ok = fut.result(timeout=90)
+                            if ok:
+                                daily_grounding_used += 1
+                                sheet_stage_map[today_gcnt_key] = daily_grounding_used
+                                sheet_stage_dirty = True
+                                prev_hi, prev_ai = batch_results.get(it["cache_key"], (it.get("ai_h", ""), it.get("ai_a", "")))
+                                mhi = _pick_richer_briefing(prev_hi, gh)
+                                mai = _pick_richer_briefing(prev_ai, ga)
+                                batch_results[it["cache_key"]] = (mhi, mai)
+                                if mhi or mai:
+                                    ai_cache[it["cache_key"]] = {
+                                        "ver": "v6_grounding",
+                                        "stage": it["stage"],
+                                        "ts": now_ts,
+                                        "home": mhi,
+                                        "away": mai,
+                                    }
+                                    ai_cache_dirty = True
+                        except Exception:
+                            pass
 
     # 3단계: 최종 브리핑 조립 및 시트 기록 (ESPN 1시간 전 공식 선발 + AI 핵심 요약 + 단기 휴식)
     for item in active_items:
