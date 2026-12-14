@@ -1417,6 +1417,10 @@ ESPN_LEAGUE_SLUGS = {
     "coppa italia": "ita.coppa_italia",
     "coupe de france": "fra.coupe_de_france",
     "nations league": "uefa.nations",
+    "european championship": "uefa.euro",
+    "uefa euro": "uefa.euro",
+    "euro qual": "uefa.euroq",
+    "copa america": "conmebol.america",
     "world cup": "fifa.world",
     "qualifiers": "fifa.worldq.uefa",
 }
@@ -4382,9 +4386,77 @@ SOCCER_ODDS_SPORTS = [
     "soccer_uefa_champs_league",
     "soccer_uefa_europa_league",
     "soccer_uefa_nations_league",
+    "soccer_uefa_european_championship",
+    "soccer_uefa_euro_qualification",
+    "soccer_conmebol_copa_america",
     "soccer_fifa_world_cup_qualifiers_europe",
     "soccer_fifa_world_cup",
+    # 유럽 5대 리그 주요 국내 컵 대회 (무료 ESPN 사전 검문으로 8강·4강·결승만 자동 수집)
+    "soccer_fa_cup",
+    "soccer_england_efl_cup",
+    "soccer_spain_copa_del_rey",
+    "soccer_germany_dfb_pokal",
+    "soccer_italy_coppa_italia",
+    "soccer_france_coupe_de_france",
 ]
+
+DOMESTIC_CUP_ESPN_MAP: Dict[str, str] = {
+    "soccer_fa_cup": "eng.fa",
+    "soccer_england_efl_cup": "eng.league_cup",
+    "soccer_spain_copa_del_rey": "esp.copa_del_rey",
+    "soccer_germany_dfb_pokal": "ger.dfb_pokal",
+    "soccer_italy_coppa_italia": "ita.coppa_italia",
+    "soccer_france_coupe_de_france": "fra.coupe_de_france",
+}
+
+def _is_cup_qf_or_later_text(round_txt: str) -> bool:
+    """국내 컵 대회 라운드 문자열이 8강(Quarterfinal)·4강(Semifinal)·결승(Final)인지 판별"""
+    low = str(round_txt or "").strip().lower()
+    if not low:
+        return False
+    # 16강 이하 조기 라운드 명시 시 제외
+    if any(ex in low for ex in ("round of 16", "round of 32", "round of 64", "round of 128", "first round", "second round", "third round", "fourth round", "fifth round", "preliminary", "qualif", "1/8", "1/16")):
+        return False
+    return bool(re.search(r"(?:quarter[-\s]?final|semi[-\s]?final|\bfinal\b|8강|4강|준결승|결승)", low))
+
+def _fetch_espn_cup_qf_plus_pairs(espn_slug: str, now_kst: datetime, days: int = 8) -> List[Tuple[str, str]]:
+    """무료 ESPN 스코어보드 API로 향후 7~8일 내 8강 이상(QF/SF/Final) 컵 대회 대진만 사전 조회 (크레딧 0)"""
+    pairs: List[Tuple[str, str]] = []
+    try:
+        d1 = (now_kst - timedelta(days=1)).strftime("%Y%m%d")
+        d2 = (now_kst + timedelta(days=days)).strftime("%Y%m%d")
+        url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{espn_slug}/scoreboard?dates={d1}-{d2}"
+        r = requests.get(url, timeout=12)
+        if r.status_code != 200:
+            return pairs
+        data = r.json()
+        for ev in (data.get("events") or []):
+            comp = (ev.get("competitions") or [{}])[0]
+            notes = " ".join(str(n.get("headline") or "") for n in (comp.get("notes") or []))
+            season_slug = str((ev.get("season") or {}).get("slug") or "")
+            season_type = str(((ev.get("season") or {}).get("type") or ""))
+            comp_type = str((comp.get("type") or {}).get("text") or "")
+            week_txt = str((ev.get("week") or {}).get("text") or "")
+            round_txt = " ".join([notes, season_slug, comp_type, week_txt])
+            if not _is_cup_qf_or_later_text(round_txt):
+                continue
+            comps = comp.get("competitors") or []
+            h_name = next((str((c.get("team") or {}).get("displayName") or "") for c in comps if c.get("homeAway") == "home"), "")
+            a_name = next((str((c.get("team") or {}).get("displayName") or "") for c in comps if c.get("homeAway") == "away"), "")
+            if h_name and a_name:
+                pairs.append((_norm_team(h_name), _norm_team(a_name)))
+    except Exception as e:
+        print(f"[컵 8강 사전조회 경고 {espn_slug}] {e}")
+    return pairs
+
+def _team_pair_matches_espn(home: str, away: str, qf_pairs: List[Tuple[str, str]]) -> bool:
+    nh, na = _norm_team(home), _norm_team(away)
+    for eh, ea in qf_pairs:
+        h_ok = (nh == eh) or (nh in eh) or (eh in nh) or bool(set(nh.split()) & set(eh.split()))
+        a_ok = (na == ea) or (na in ea) or (ea in na) or bool(set(na.split()) & set(ea.split()))
+        if h_ok and a_ok:
+            return True
+    return False
 
 
 def shin_devig_2way(odd_h: float, odd_a: float) -> Tuple[float, float]:
@@ -4403,6 +4475,12 @@ def shin_devig_2way(odd_h: float, odd_a: float) -> Tuple[float, float]:
 
 
 SOCCER_SKEY_MATCHERS: List[Tuple[str, Tuple[str, ...]]] = [
+    ("soccer_fa_cup", ("fa cup", "fa컵")),
+    ("soccer_england_efl_cup", ("efl cup", "carabao", "카라바오")),
+    ("soccer_spain_copa_del_rey", ("copa del rey", "국왕컵", "코파 델 레이")),
+    ("soccer_germany_dfb_pokal", ("dfb", "pokal", "포칼")),
+    ("soccer_italy_coppa_italia", ("coppa italia", "코파 이탈리아")),
+    ("soccer_france_coupe_de_france", ("coupe de france", "쿠프 드 프랑스")),
     ("soccer_epl", ("epl", "premier league", "잉글랜드 프리미어")),
     ("soccer_italy_serie_a", ("serie a", "세리에")),
     ("soccer_spain_la_liga", ("la liga", "라리가")),
@@ -4411,7 +4489,10 @@ SOCCER_SKEY_MATCHERS: List[Tuple[str, Tuple[str, ...]]] = [
     ("soccer_uefa_champs_league", ("champions", "ucl", "챔피언스")),
     ("soccer_uefa_europa_league", ("europa", "uel", "유로파")),
     ("soccer_uefa_nations_league", ("nations", "네이션스")),
-    ("soccer_fifa_world_cup_qualifiers_europe", ("qualif", "예선")),
+    ("soccer_uefa_euro_qualification", ("euro qual", "유로 예선")),
+    ("soccer_uefa_european_championship", ("european championship", "uefa euro", "유로")),
+    ("soccer_conmebol_copa_america", ("copa america", "코파 아메리카")),
+    ("soccer_fifa_world_cup_qualifiers_europe", ("world cup qual", "월드컵 예선", "qualif")),
     ("soccer_fifa_world_cup", ("world cup", "월드컵")),
 ]
 
@@ -4572,6 +4653,14 @@ def run_soccer_odds_sync() -> int:
 
     for skey, _reason in to_fetch:
         try:
+            cup_qf_pairs: Optional[List[Tuple[str, str]]] = None
+            if skey in DOMESTIC_CUP_ESPN_MAP:
+                cup_qf_pairs = _fetch_espn_cup_qf_plus_pairs(DOMESTIC_CUP_ESPN_MAP[skey], now_kst, days=8)
+                if not cup_qf_pairs:
+                    league_cache[skey] = now_kst.strftime("%Y-%m-%d %H:%M")
+                    print(f"  [컵 8강 사전필터 스킵] {skey}: 향후 7일 내 8강·4강·결승 일정 없음 -> Odds 크레딧 0 절약")
+                    continue
+                print(f"  [컵 8강+ 감지] {skey}: {len(cup_qf_pairs)}경기 -> Odds API 배당 수집 진행")
             r = requests.get(
                 f"https://api.the-odds-api.com/v4/sports/{skey}/odds/?apiKey={ODDS_API_KEY}&regions=eu&markets=h2h&bookmakers=pinnacle",
                 timeout=15,
@@ -4605,6 +4694,8 @@ def run_soccer_odds_sync() -> int:
                 outcomes = pin["markets"][0].get("outcomes") or []
                 home = str(ev.get("home_team") or "").strip()
                 away = str(ev.get("away_team") or "").strip()
+                if cup_qf_pairs is not None and not _team_pair_matches_espn(home, away, cup_qf_pairs):
+                    continue
                 o_h = next((o.get("price") for o in outcomes if o.get("name") == home), None)
                 o_d = next((o.get("price") for o in outcomes if str(o.get("name", "")).lower() == "draw"), None)
                 o_a = next((o.get("price") for o in outcomes if o.get("name") == away), None)
