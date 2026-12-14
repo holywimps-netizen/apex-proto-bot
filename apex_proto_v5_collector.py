@@ -2864,7 +2864,7 @@ def _fetch_kickoff_weather_bilingual(
             url = (
                 f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
                 f"&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m"
-                f"&timezone=Asia%2FSeoul&forecast_days=6"
+                f"&timezone=Asia%2FSeoul&forecast_days=8"
             )
             r = requests.get(url, timeout=8)
             if r.status_code == 200:
@@ -3978,13 +3978,13 @@ def run_team_issue_sync() -> int:
         except Exception as e:
             print(f"[단계 캐시 AS1 저장 경고] {e}")
 
-    # ★ 킥오프 5일(120h) 이내 예정 경기 무료 Open-Meteo 날씨·잔디 상태 수집 -> AQ열(Row 2+) 저장
+    # ★ 킥오프 7일(168h) 이내 예정 경기 무료 Open-Meteo 날씨·잔디 상태 수집 -> AQ열(Row 2+) 저장
     wx_updated = 0
     for idx, league, home_team, away_team, slug, curr_ap, kdt in upcoming_rows:
         if not kdt:
             continue
         hrs_wx = (kdt - now).total_seconds() / 3600.0
-        if not (-0.5 <= hrs_wx <= 120.0):
+        if not (-0.5 <= hrs_wx <= 168.0):
             continue
         row_data = all_rows[idx - 1] if (idx - 1) < len(all_rows) else []
         curr_aq = row_data[42].strip() if len(row_data) > 42 else ""
@@ -4407,6 +4407,7 @@ def _select_soccer_odds_leagues_to_fetch(
     - 시트에 예정 경기가 아예 0건인 활성 리그: 48시간마다 1회 신규 일정 발굴
     """
     min_hrs_by_skey: Dict[str, Optional[float]] = {k: None for k in active_keys}
+    cnt_by_skey: Dict[str, int] = {k: 0 for k in active_keys}
     for row in all_vals[1:]:
         if len(row) < 5 or not row[0].strip() or not row[2].strip():
             continue
@@ -4420,6 +4421,7 @@ def _select_soccer_odds_leagues_to_fetch(
         if skey not in min_hrs_by_skey:
             continue
         hrs = (kdt - now_kst).total_seconds() / 3600.0
+        cnt_by_skey[skey] = cnt_by_skey.get(skey, 0) + 1
         cur_min = min_hrs_by_skey[skey]
         if cur_min is None or hrs < cur_min:
             min_hrs_by_skey[skey] = hrs
@@ -4427,6 +4429,7 @@ def _select_soccer_odds_leagues_to_fetch(
     to_fetch: List[Tuple[str, str]] = []
     for skey in active_keys:
         min_hrs = min_hrs_by_skey.get(skey)
+        up_cnt = cnt_by_skey.get(skey, 0)
         last_str = league_cache.get(skey, "")
         elapsed_h = 9999.0
         if last_str:
@@ -4442,10 +4445,11 @@ def _select_soccer_odds_leagues_to_fetch(
         elif min_hrs is not None and min_hrs <= active_window_h:
             if elapsed_h >= normal_cooldown_h:
                 to_fetch.append((skey, f"36h내({min_hrs:.1f}h전·{normal_cooldown_h:.0f}h주기)"))
-        elif min_hrs is None:
+        elif min_hrs is None or up_cnt <= 2:
             if elapsed_h >= discovery_cooldown_h:
-                to_fetch.append((skey, f"신규일정탐색({discovery_cooldown_h:.0f}h주기)"))
-        # min_hrs > 36h 인 리그는 크레딧 절약을 위해 스킵
+                tag = "신규일정탐색" if min_hrs is None else f"잔여라운드보충({up_cnt}경기)"
+                to_fetch.append((skey, f"{tag}({discovery_cooldown_h:.0f}h주기)"))
+        # min_hrs > 36h 이고 이미 3경기 이상 확보된 리그는 크레딧 절약을 위해 스킵
 
     return to_fetch, min_hrs_by_skey
 
@@ -4505,7 +4509,7 @@ def run_soccer_odds_sync() -> int:
         if row and row[0].strip():
             id_row_map[row[0].strip()] = (r_idx, row)
 
-    limit_kst = now_kst + timedelta(days=5)
+    limit_kst = now_kst + timedelta(days=7)
     updates = []
     new_rows = []
     fetched_keys: List[str] = []
