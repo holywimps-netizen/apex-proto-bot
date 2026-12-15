@@ -4409,19 +4409,27 @@ DOMESTIC_CUP_ESPN_MAP: Dict[str, str] = {
     "soccer_france_coupe_de_france": "fra.coupe_de_france",
 }
 
-def _is_cup_qf_or_later_text(round_txt: str) -> bool:
-    """국내 컵 대회 라운드 문자열이 8강(Quarterfinal)·4강(Semifinal)·결승(Final)인지 판별"""
+def _detect_cup_stage_label(round_txt: str) -> str:
+    """국내 컵 대회 라운드 문자열이 8강·4강·결승이면 영문 스테이지명(QF/SF/Final) 반환, 아니면 빈 문자열"""
     low = str(round_txt or "").strip().lower()
     if not low:
-        return False
-    # 16강 이하 조기 라운드 명시 시 제외
+        return ""
     if any(ex in low for ex in ("round of 16", "round of 32", "round of 64", "round of 128", "first round", "second round", "third round", "fourth round", "fifth round", "preliminary", "qualif", "1/8", "1/16")):
-        return False
-    return bool(re.search(r"(?:quarter[-\s]?final|semi[-\s]?final|\bfinal\b|8강|4강|준결승|결승)", low))
+        return ""
+    if re.search(r"(?:quarter[-\s]?final|8강)", low):
+        return "QF"
+    if re.search(r"(?:semi[-\s]?final|4강|준결승)", low):
+        return "SF"
+    if re.search(r"(?:\bfinals?\b|결승)", low):
+        return "Final"
+    return ""
 
-def _fetch_espn_cup_qf_plus_pairs(espn_slug: str, now_kst: datetime, days: int = 8) -> List[Tuple[str, str]]:
-    """무료 ESPN 스코어보드 API로 향후 7~8일 내 8강 이상(QF/SF/Final) 컵 대회 대진만 사전 조회 (크레딧 0)"""
-    pairs: List[Tuple[str, str]] = []
+def _is_cup_qf_or_later_text(round_txt: str) -> bool:
+    return bool(_detect_cup_stage_label(round_txt))
+
+def _fetch_espn_cup_qf_plus_pairs(espn_slug: str, now_kst: datetime, days: int = 8) -> List[Tuple[str, str, str]]:
+    """무료 ESPN 스코어보드 API로 향후 7~8일 내 8강 이상(QF/SF/Final) 컵 대회 대진과 라운드만 사전 조회 (크레딧 0)"""
+    pairs: List[Tuple[str, str, str]] = []
     try:
         d1 = (now_kst - timedelta(days=1)).strftime("%Y%m%d")
         d2 = (now_kst + timedelta(days=days)).strftime("%Y%m%d")
@@ -4434,29 +4442,32 @@ def _fetch_espn_cup_qf_plus_pairs(espn_slug: str, now_kst: datetime, days: int =
             comp = (ev.get("competitions") or [{}])[0]
             notes = " ".join(str(n.get("headline") or "") for n in (comp.get("notes") or []))
             season_slug = str((ev.get("season") or {}).get("slug") or "")
-            season_type = str(((ev.get("season") or {}).get("type") or ""))
             comp_type = str((comp.get("type") or {}).get("text") or "")
             week_txt = str((ev.get("week") or {}).get("text") or "")
             round_txt = " ".join([notes, season_slug, comp_type, week_txt])
-            if not _is_cup_qf_or_later_text(round_txt):
+            stage = _detect_cup_stage_label(round_txt)
+            if not stage:
                 continue
             comps = comp.get("competitors") or []
             h_name = next((str((c.get("team") or {}).get("displayName") or "") for c in comps if c.get("homeAway") == "home"), "")
             a_name = next((str((c.get("team") or {}).get("displayName") or "") for c in comps if c.get("homeAway") == "away"), "")
             if h_name and a_name:
-                pairs.append((_norm_team(h_name), _norm_team(a_name)))
+                pairs.append((_norm_team(h_name), _norm_team(a_name), stage))
     except Exception as e:
         print(f"[컵 8강 사전조회 경고 {espn_slug}] {e}")
     return pairs
 
-def _team_pair_matches_espn(home: str, away: str, qf_pairs: List[Tuple[str, str]]) -> bool:
+def _match_cup_espn_stage(home: str, away: str, qf_pairs: List[Tuple[str, str, str]]) -> str:
     nh, na = _norm_team(home), _norm_team(away)
-    for eh, ea in qf_pairs:
+    for eh, ea, stage in qf_pairs:
         h_ok = (nh == eh) or (nh in eh) or (eh in nh) or bool(set(nh.split()) & set(eh.split()))
         a_ok = (na == ea) or (na in ea) or (ea in na) or bool(set(na.split()) & set(ea.split()))
         if h_ok and a_ok:
-            return True
-    return False
+            return stage
+    return ""
+
+def _team_pair_matches_espn(home: str, away: str, qf_pairs: List[Tuple[str, str, str]]) -> bool:
+    return bool(_match_cup_espn_stage(home, away, qf_pairs))
 
 
 def shin_devig_2way(odd_h: float, odd_a: float) -> Tuple[float, float]:
@@ -4581,9 +4592,10 @@ def _select_soccer_odds_leagues_to_fetch(
             if elapsed_h >= normal_cooldown_h:
                 to_fetch.append((skey, f"36h내({min_hrs:.1f}h전·{normal_cooldown_h:.0f}h주기)"))
         elif min_hrs is None or up_cnt <= 2:
-            if elapsed_h >= discovery_cooldown_h:
+            eff_disc_h = 6.0 if (skey in DOMESTIC_CUP_ESPN_MAP and min_hrs is None) else discovery_cooldown_h
+            if elapsed_h >= eff_disc_h:
                 tag = "신규일정탐색" if min_hrs is None else f"잔여라운드보충({up_cnt}경기)"
-                to_fetch.append((skey, f"{tag}({discovery_cooldown_h:.0f}h주기)"))
+                to_fetch.append((skey, f"{tag}({eff_disc_h:.0f}h주기)"))
         # min_hrs > 36h 이고 이미 3경기 이상 확보된 리그는 크레딧 절약을 위해 스킵
 
     return to_fetch, min_hrs_by_skey
@@ -4653,7 +4665,7 @@ def run_soccer_odds_sync() -> int:
 
     for skey, _reason in to_fetch:
         try:
-            cup_qf_pairs: Optional[List[Tuple[str, str]]] = None
+            cup_qf_pairs: Optional[List[Tuple[str, str, str]]] = None
             if skey in DOMESTIC_CUP_ESPN_MAP:
                 cup_qf_pairs = _fetch_espn_cup_qf_plus_pairs(DOMESTIC_CUP_ESPN_MAP[skey], now_kst, days=8)
                 if not cup_qf_pairs:
@@ -4694,8 +4706,11 @@ def run_soccer_odds_sync() -> int:
                 outcomes = pin["markets"][0].get("outcomes") or []
                 home = str(ev.get("home_team") or "").strip()
                 away = str(ev.get("away_team") or "").strip()
-                if cup_qf_pairs is not None and not _team_pair_matches_espn(home, away, cup_qf_pairs):
-                    continue
+                cup_stage = ""
+                if cup_qf_pairs is not None:
+                    cup_stage = _match_cup_espn_stage(home, away, cup_qf_pairs)
+                    if not cup_stage:
+                        continue
                 o_h = next((o.get("price") for o in outcomes if o.get("name") == home), None)
                 o_d = next((o.get("price") for o in outcomes if str(o.get("name", "")).lower() == "draw"), None)
                 o_a = next((o.get("price") for o in outcomes if o.get("name") == away), None)
@@ -4705,6 +4720,8 @@ def run_soccer_odds_sync() -> int:
                 sh_h, sh_d, sh_a = shin_devig_3way(float(o_h), float(o_d), float(o_a))
                 kick_str = kick_kst.strftime("%Y-%m-%d %H:%M")
                 league_title = str(ev.get("sport_title") or skey)
+                if cup_stage and cup_stage.lower() not in league_title.lower():
+                    league_title = f"{league_title} {cup_stage}"
 
                 bet_h = round(max(1.10, float(o_h) * 0.88), 2)
                 bet_d = round(max(1.80, float(o_d) * 0.87), 2)
