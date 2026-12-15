@@ -4428,33 +4428,37 @@ def _is_cup_qf_or_later_text(round_txt: str) -> bool:
     return bool(_detect_cup_stage_label(round_txt))
 
 def _fetch_espn_cup_qf_plus_pairs(espn_slug: str, now_kst: datetime, days: int = 8) -> List[Tuple[str, str, str]]:
-    """무료 ESPN 스코어보드 API로 향후 7~8일 내 8강 이상(QF/SF/Final) 컵 대회 대진과 라운드만 사전 조회 (크레딧 0)"""
+    """무료 ESPN 스코어보드 API로 향후 7~8일 내 8강 이상(QF/SF/Final) 컵 대회 대진과 라운드만 일별 사전 조회 (크레딧 0)"""
     pairs: List[Tuple[str, str, str]] = []
-    try:
-        d1 = (now_kst - timedelta(days=1)).strftime("%Y%m%d")
-        d2 = (now_kst + timedelta(days=days)).strftime("%Y%m%d")
-        url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{espn_slug}/scoreboard?dates={d1}-{d2}"
-        r = requests.get(url, timeout=12)
-        if r.status_code != 200:
-            return pairs
-        data = r.json()
-        for ev in (data.get("events") or []):
-            comp = (ev.get("competitions") or [{}])[0]
-            notes = " ".join(str(n.get("headline") or "") for n in (comp.get("notes") or []))
-            season_slug = str((ev.get("season") or {}).get("slug") or "")
-            comp_type = str((comp.get("type") or {}).get("text") or "")
-            week_txt = str((ev.get("week") or {}).get("text") or "")
-            round_txt = " ".join([notes, season_slug, comp_type, week_txt])
-            stage = _detect_cup_stage_label(round_txt)
-            if not stage:
+    seen = set()
+    for off in range(-1, days + 1):
+        ds = (now_kst + timedelta(days=off)).strftime("%Y%m%d")
+        try:
+            url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{espn_slug}/scoreboard?dates={ds}"
+            r = requests.get(url, timeout=8)
+            if r.status_code != 200:
                 continue
-            comps = comp.get("competitors") or []
-            h_name = next((str((c.get("team") or {}).get("displayName") or "") for c in comps if c.get("homeAway") == "home"), "")
-            a_name = next((str((c.get("team") or {}).get("displayName") or "") for c in comps if c.get("homeAway") == "away"), "")
-            if h_name and a_name:
-                pairs.append((_norm_team(h_name), _norm_team(a_name), stage))
-    except Exception as e:
-        print(f"[컵 8강 사전조회 경고 {espn_slug}] {e}")
+            data = r.json()
+            for ev in (data.get("events") or []):
+                comp = (ev.get("competitions") or [{}])[0]
+                notes = " ".join(str(n.get("headline") or "") for n in (comp.get("notes") or []))
+                season_slug = str((ev.get("season") or {}).get("slug") or "")
+                comp_type = str((comp.get("type") or {}).get("text") or "")
+                week_txt = str((ev.get("week") or {}).get("text") or "")
+                round_txt = " ".join([notes, season_slug, comp_type, week_txt])
+                stage = _detect_cup_stage_label(round_txt)
+                if not stage:
+                    continue
+                comps = comp.get("competitors") or []
+                h_name = next((str((c.get("team") or {}).get("displayName") or "") for c in comps if c.get("homeAway") == "home"), "")
+                a_name = next((str((c.get("team") or {}).get("displayName") or "") for c in comps if c.get("homeAway") == "away"), "")
+                if h_name and a_name:
+                    key = (_norm_team(h_name), _norm_team(a_name))
+                    if key not in seen:
+                        seen.add(key)
+                        pairs.append((key[0], key[1], stage))
+        except Exception as e:
+            print(f"[컵 8강 사전조회 경고 {espn_slug} {ds}] {e}")
     return pairs
 
 def _match_cup_espn_stage(home: str, away: str, qf_pairs: List[Tuple[str, str, str]]) -> str:
