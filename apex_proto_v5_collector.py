@@ -2903,7 +2903,7 @@ def _fetch_kickoff_weather_bilingual(
     is_wet = (precip >= 0.4) or (rain_p >= 60) or (wcode in (51, 53, 55, 61, 63, 65, 80, 81, 82, 95, 96, 99))
     ko_parts = [f"{emoji} {temp}°C", f"{ko_w} {rain_p}%" if rain_p >= 30 else ko_w]
     en_parts = [f"{emoji} {temp}°C", f"{en_w} {rain_p}%" if rain_p >= 30 else en_w]
-    if wind >= 22:
+    if wind >= 30:
         ko_parts.append(f"강풍 {wind}km/h")
         en_parts.append(f"Wind {wind}km/h")
     if is_turf:
