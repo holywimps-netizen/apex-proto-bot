@@ -2900,18 +2900,14 @@ def _fetch_kickoff_weather_bilingual(
         return ""
 
     emoji, ko_w, en_w = _wmo_weather_label(wcode)
-    is_wet = (precip >= 0.4) or (rain_p >= 60) or (wcode in (51, 53, 55, 61, 63, 65, 80, 81, 82, 95, 96, 99))
-    ko_parts = [f"{emoji} {temp}°C", f"{ko_w} {rain_p}%" if rain_p >= 30 else ko_w]
-    en_parts = [f"{emoji} {temp}°C", f"{en_w} {rain_p}%" if rain_p >= 30 else en_w]
+    ko_parts = [f"{emoji} {temp}°C", ko_w, f"강수확률 {rain_p}%"]
+    en_parts = [f"{emoji} {temp}°C", en_w, f"Precip {rain_p}%"]
     if wind >= 30:
         ko_parts.append(f"강풍 {wind}km/h")
         en_parts.append(f"Wind {wind}km/h")
     if is_turf:
         ko_parts.append("인조잔디")
         en_parts.append("Artificial Turf")
-    elif is_wet:
-        ko_parts.append("젖은 잔디")
-        en_parts.append("Wet Pitch")
     return f"{' · '.join(ko_parts)}<<EN>>{' · '.join(en_parts)}"
 
 def _build_quant_tactical_issue(
