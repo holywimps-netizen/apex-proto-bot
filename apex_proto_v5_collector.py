@@ -50,8 +50,8 @@ MAPPING_SHEET_NAME = "팀명_매핑사전"     # 사이트별 팀명 표준화 �
 SERVICE_ACCOUNT_FILE = "service_account.json"  # 구글 클라우드 서비스 계정 JSON 키 경로
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()  # ★ Google AI Studio에서 발급받은 Gemini API 키를 여기에 입력하세요!
 GEMINI_MODEL_CHAIN = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-3.8-flash", "gemini-4-hydrogen"]
-USE_GOOGLE_SEARCH_GROUNDING = True  # 크롤링 우선 하이브리드: 전 구간(48h·23h·6h) 무료 기사 전문 크롤링+상세 요약 우선, 23h·6h에서 부실·누락 경기만 그라운딩 구제
-GROUNDING_ONLY_STAGES = {"24h", "6h"}  # 그라운딩 구제 허용 단계 (23h 기자회견 + 6h 경기 당일 부실·누락 경기만 선별 호출)
+USE_GOOGLE_SEARCH_GROUNDING = True  # 크롤링 우선 하이브리드 4단계(48h·23h·12h·4h): 전 구간 무료 기사 전문 크롤링+요약 우선, 23h·4h 부실 경기만 그라운딩 구제
+GROUNDING_ONLY_STAGES = {"24h", "6h"}  # 그라운딩 구제 허용 단계 (내부키 "24h"=23h 기자회견, "6h"=4h 경기 당일 최종; 12h는 무료 크롤링 전용)
 GROUNDING_DAILY_HARD_CAP = 50       # 하루 유료 그라운딩 최대 경기 수 안전 상한 (주말 피크 커버 + 폭주 원천 차단)
 AI_ISSUE_CACHE_FILE = "team_issue_ai_cache.json"
 ODDS_API_KEY = os.environ.get("ODDS_API_KEY", "").strip()
@@ -2981,12 +2981,14 @@ def _save_ai_issue_cache(cache_data: Dict[str, Any]) -> None:
 
 
 def _get_issue_stage(kdt: Optional[datetime], now: datetime) -> str:
-    """핵심 3단계(48h 사전 RSS크롤링 / 23h 기자회견·그라운딩 구제 / 6h 경기 당일 최종 구제) — 정확도와 비용 절감 동시 확보"""
+    """핵심 4단계(48h 사전 / 23h 기자회견·1차구제 / 12h 당일 무료크롤링 / 4h 최종·2차구제) — 최신성과 비용 절감 동시 확보"""
     if not kdt:
         return "48h"
     hrs = (kdt - now).total_seconds() / 3600.0
-    if hrs <= 6.0:
+    if hrs <= 4.0:
         return "6h"
+    if hrs <= 12.0:
+        return "12h"
     if hrs <= 23.0:
         return "24h"
     return "48h"
@@ -3729,8 +3731,8 @@ def run_team_issue_sync() -> int:
                     or (stage == "6h" and not _has_real_issue_text(curr_ap))
                 )
             )
-            if stage == "6h" and _has_real_issue_text(curr_ap):
-                # 6h 단계에서는 24h에서 쌓아둔 상세 브리핑을 기준선으로 보존하고, 당일 크롤링이 더 풍부할 때만 보강
+            if stage in ("12h", "6h") and _has_real_issue_text(curr_ap):
+                # 12h·4h 단계에서는 최신 크롤링이 유효(55자↑)하면 즉시 교체하고, 실패·빈약할 때만 기존 브리핑을 안전망으로 유지
                 prev_h_keep, prev_a_keep = _split_existing_ap(curr_ap)
                 item_obj["ai_h"] = prev_h_keep
                 item_obj["ai_a"] = prev_a_keep
@@ -3753,15 +3755,20 @@ def run_team_issue_sync() -> int:
         return _briefing_ko_len(txt) < 55
 
     def _pick_richer_briefing(primary: str, secondary: str) -> str:
+        """primary=기존 이전단계 브리핑, secondary=방금 새로 수집한 최신 브리핑.
+        최신 브리핑이 정상(55자 이상)이면 무조건 최신으로 교체하고, 빈약·실패 시에만 기존 내용을 안전망으로 유지."""
         p_ok = bool(primary and _has_real_issue_text(primary))
         s_ok = bool(secondary and _has_real_issue_text(secondary))
-        if p_ok and not s_ok:
-            return primary
         if s_ok and not p_ok:
             return secondary
+        if p_ok and not s_ok:
+            return primary
         if not p_ok and not s_ok:
             return ""
-        return secondary if _briefing_ko_len(secondary) >= _briefing_ko_len(primary) + 20 else primary
+        # 최신 결과가 55자 이상 충실하면 무조건 최신 교체 (기존 23h가 12h/4h 최신 기사를 막지 않도록!)
+        if _briefing_ko_len(secondary) >= 55:
+            return secondary
+        return secondary if _briefing_ko_len(secondary) >= _briefing_ko_len(primary) else primary
 
     # 2단계-A: 전 구간(48h·24h·6h) 무료 기사 전문 크롤링 + 순수 토큰 상세 AI 요약 우선 실행 (그라운딩 비용 0원!)
     batch_results: Dict[str, Tuple[str, str]] = {}
