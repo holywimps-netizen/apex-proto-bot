@@ -2221,7 +2221,10 @@ ISSUE_INCLUDE_KW = (
 )
 ISSUE_EXCLUDE_KW = (
     "이적", "러브콜", "영입", "방출", "재계약", "연봉", "몸값", "예측", "승부예측", "배당",
+    "생중계", "중계", "하이라이트", "경기 결과", "평점", "다시보기",
     "prediction", "odds", "betting", "transfer", "linked with", "rumor", "rumour", "bid for", "sign ",
+    "live stream", "live blog", "live updates", "how to watch", "highlights", "match report",
+    "player ratings", "as it happened", "full time", "full-time",
     "영화", "nba", "농구", "야구", "배구", "motogp", "valencia test", "town manager", "netizens",
     "gaslight", "여자축구", "(w)", "women", "fifa 회장", "pre-match shirt",
     "gta", "출시 당시", "과거 일화", "재회하나", "계약 협상", "임대", "추진", "loan", "contract",
@@ -2355,13 +2358,27 @@ def _summarize_news_headline(raw_title: str, team_ko: str = "") -> str:
     return f"{icon} [{label}] {t}" if t else ""
 
 
-def _fetch_google_news_team_issue(team_name: str, cache: Optional[Dict[str, str]] = None) -> str:
+def _is_wrong_match_headline(title: str, team_en: str, team_ko: str, opp_en: str = "", opp_ko: str = "") -> bool:
+    """기사 제목에 'A vs B' 대진 표기가 있는데 이번 상대팀이 아닌 다른 팀(직전 경기 등)과의 대진이면 True"""
+    if not title or not opp_en:
+        return False
+    if not re.search(r"(\bvs\.?\b|\bv\.\s|\b대\s)", title, re.IGNORECASE):
+        return False
+    opp_ko_resolved = opp_ko or _to_ko_search_name(opp_en)
+    if _title_matches_team(title, opp_en, opp_ko_resolved):
+        return False
+    return True
+
+
+def _fetch_google_news_team_issue(team_name: str, cache: Optional[Dict[str, str]] = None, opponent_name: str = "") -> str:
     """구글 뉴스 RSS(최근 5일)에서 축구 부상·결장·징계·감독 이슈만 엄격 추출 후 100% 한국어 1줄 요약"""
     key = str(team_name or "").strip()
     if not key:
         return ""
-    if cache is not None and key in cache:
-        return cache[key]
+    opp_key = str(opponent_name or "").strip()
+    cache_key = f"{key}|{opp_key}" if opp_key else key
+    if cache is not None and cache_key in cache:
+        return cache[cache_key]
 
     ko_name = _to_ko_search_name(key)
     ko_aliases = _ko_short_aliases(key, ko_name)
@@ -2388,6 +2405,8 @@ def _fetch_google_news_team_issue(team_name: str, cache: Optional[Dict[str, str]
                         continue
                     t_low = raw_t.lower()
                     if not _title_matches_team(raw_t, key, ko_name):
+                        continue
+                    if _is_wrong_match_headline(raw_t, key, ko_name, opp_key):
                         continue
                     if any(ex in t_low for ex in ISSUE_EXCLUDE_KW):
                         continue
@@ -2416,7 +2435,7 @@ def _fetch_google_news_team_issue(team_name: str, cache: Optional[Dict[str, str]
         time.sleep(0.12)
 
     if cache is not None:
-        cache[key] = result_str
+        cache[cache_key] = result_str
     return result_str
 
 
@@ -3410,6 +3429,8 @@ def _collect_rss_candidates(team_name: str, opponent_name: str = "") -> Tuple[Li
                         continue
                     if not _title_matches_team(raw_t, key, ko_name):
                         continue
+                    if _is_wrong_match_headline(raw_t, key, ko_name, opp_key):
+                        continue
                     if any(ex in raw_t.lower() for ex in ISSUE_EXCLUDE_KW):
                         continue
                     desc_txt = ""
@@ -3453,6 +3474,8 @@ def _collect_rss_candidates(team_name: str, opponent_name: str = "") -> Tuple[Li
                     if not raw_t or raw_t.lower() in seen_titles:
                         continue
                     if not _title_matches_team(raw_t, key, ko_name):
+                        continue
+                    if _is_wrong_match_headline(raw_t, key, ko_name, opp_key):
                         continue
                     if _is_other_team_only(raw_t):
                         continue
@@ -3917,11 +3940,11 @@ def run_team_issue_sync() -> int:
         # AI 키가 아예 없는 비상 환경에서만 단순 RSS 제목 폴백 허용 (제목 복붙·영문 누락·무관한 기사 유입 차단)
         if not GEMINI_API_KEY.strip():
             if "결장/부상:" not in h_ext and not ai_h:
-                h_news = _fetch_google_news_team_issue(item["home"], news_cache)
+                h_news = _fetch_google_news_team_issue(item["home"], news_cache, opponent_name=item["away"])
                 if h_news:
                     h_ext = f"{h_ext} / {h_news}" if h_ext else h_news
             if "결장/부상:" not in a_ext and not ai_a:
-                a_news = _fetch_google_news_team_issue(item["away"], news_cache)
+                a_news = _fetch_google_news_team_issue(item["away"], news_cache, opponent_name=item["home"])
                 if a_news:
                     a_ext = f"{a_ext} / {a_news}" if a_ext else a_news
 
@@ -3971,15 +3994,17 @@ def run_team_issue_sync() -> int:
         elif not _has_real_issue_text(a_ext) and prev_a:
             a_ext = prev_a
 
-        # 한쪽 팀 뉴스 브리핑이 비어 있으면 Google News RSS로 1회 추가 보충 시도
-        if not _has_non_lineup_issue(h_ext):
-            h_rss_extra = _fetch_google_news_team_issue(item["home"], news_cache)
-            if h_rss_extra and _has_real_issue_text(h_rss_extra):
-                h_ext = f"{h_rss_extra} / {h_ext}" if h_ext else h_rss_extra
-        if not _has_non_lineup_issue(a_ext):
-            a_rss_extra = _fetch_google_news_team_issue(item["away"], news_cache)
-            if a_rss_extra and _has_real_issue_text(a_rss_extra):
-                a_ext = f"{a_rss_extra} / {a_ext}" if a_ext else a_rss_extra
+        # AI 키가 정상 가동 중일 때는 AI가 걸러낸 빈칸을 단순 RSS 제목 복붙으로 덮어쓰지 않음
+        # (직전 경기 '리버풀 vs 본머스 생중계: 선발 라인업' 같은 오매칭 기사 유입 원천 차단)
+        if not GEMINI_API_KEY.strip():
+            if not _has_non_lineup_issue(h_ext):
+                h_rss_extra = _fetch_google_news_team_issue(item["home"], news_cache, opponent_name=item["away"])
+                if h_rss_extra and _has_real_issue_text(h_rss_extra):
+                    h_ext = f"{h_rss_extra} / {h_ext}" if h_ext else h_rss_extra
+            if not _has_non_lineup_issue(a_ext):
+                a_rss_extra = _fetch_google_news_team_issue(item["away"], news_cache, opponent_name=item["home"])
+                if a_rss_extra and _has_real_issue_text(a_rss_extra):
+                    a_ext = f"{a_rss_extra} / {a_ext}" if a_ext else a_rss_extra
 
         h_xi_ko, h_xi_en = item.get("h_xi_pair") or ("", "")
         a_xi_ko, a_xi_en = item.get("a_xi_pair") or ("", "")
