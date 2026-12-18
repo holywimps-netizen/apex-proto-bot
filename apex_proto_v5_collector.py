@@ -49,9 +49,9 @@ MAIN_SHEET_NAME = "Untitled"           # 메인 분석 시트 탭 이름
 MAPPING_SHEET_NAME = "팀명_매핑사전"     # 사이트별 팀명 표준화 탭 이름
 SERVICE_ACCOUNT_FILE = "service_account.json"  # 구글 클라우드 서비스 계정 JSON 키 경로
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()  # ★ Google AI Studio에서 발급받은 Gemini API 키를 여기에 입력하세요!
-GEMINI_MODEL_CHAIN = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
-USE_GOOGLE_SEARCH_GROUNDING = True  # 크롤링 우선 하이브리드: 전 구간(48h·24h·6h) 무료 기사 전문 크롤링+상세 요약 우선, 24h에서 부실·누락 경기만 그라운딩 구제
-GROUNDING_ONLY_STAGES = {"24h"}     # 그라운딩 구제 허용 단계 (빈약·실패 경기 선별 호출로 비용 최소화)
+GEMINI_MODEL_CHAIN = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-3.8-flash", "gemini-4-hydrogen"]
+USE_GOOGLE_SEARCH_GROUNDING = True  # 크롤링 우선 하이브리드: 전 구간(48h·23h·6h) 무료 기사 전문 크롤링+상세 요약 우선, 23h·6h에서 부실·누락 경기만 그라운딩 구제
+GROUNDING_ONLY_STAGES = {"24h", "6h"}  # 그라운딩 구제 허용 단계 (23h 기자회견 + 6h 경기 당일 부실·누락 경기만 선별 호출)
 GROUNDING_DAILY_HARD_CAP = 50       # 하루 유료 그라운딩 최대 경기 수 안전 상한 (주말 피크 커버 + 폭주 원천 차단)
 AI_ISSUE_CACHE_FILE = "team_issue_ai_cache.json"
 ODDS_API_KEY = os.environ.get("ODDS_API_KEY", "").strip()
@@ -2981,13 +2981,13 @@ def _save_ai_issue_cache(cache_data: Dict[str, Any]) -> None:
 
 
 def _get_issue_stage(kdt: Optional[datetime], now: datetime) -> str:
-    """핵심 3단계(48h 사전 / 24h 기자회견·블로그용 / 6h 경기 당일 최종) — 정확도와 비용 절감 동시 확보"""
+    """핵심 3단계(48h 사전 RSS크롤링 / 23h 기자회견·그라운딩 구제 / 6h 경기 당일 최종 구제) — 정확도와 비용 절감 동시 확보"""
     if not kdt:
         return "48h"
     hrs = (kdt - now).total_seconds() / 3600.0
     if hrs <= 6.0:
         return "6h"
-    if hrs <= 24.0:
+    if hrs <= 23.0:
         return "24h"
     return "48h"
 
@@ -4258,7 +4258,7 @@ def run_round_briefing_sync() -> bool:
     bullets = []
     headline_en = ""
     bullets_en = []
-    briefing_models = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
+    briefing_models = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-3.8-flash", "gemini-4-hydrogen"]
 
     if GEMINI_API_KEY:
         if len(labeled_buckets) >= 2:
