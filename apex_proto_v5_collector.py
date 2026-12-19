@@ -2919,6 +2919,9 @@ def _fetch_kickoff_weather_bilingual(
         return ""
 
     emoji, ko_w, en_w = _wmo_weather_label(wcode)
+    # 강수확률 40% 미만 & 실제 강수량 0.5mm 미만이면 WMO 이슬비/소나기 코드도 '흐림'으로 보정
+    if ko_w in ("비", "눈") and rain_p < 40 and precip < 0.5:
+        emoji, ko_w, en_w = ("☁️", "흐림", "Cloudy")
     ko_parts = [f"{emoji} {temp}°C", ko_w, f"강수확률 {rain_p}%"]
     en_parts = [f"{emoji} {temp}°C", en_w, f"Precip {rain_p}%"]
     if wind >= 30:
