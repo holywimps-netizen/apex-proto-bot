@@ -4147,6 +4147,7 @@ def run_round_briefing_sync() -> bool:
             recent_amatch = True
         if hrs_diff >= -4.0:
             is_short = False
+            rh, ra = 168.0, 168.0
             try:
                 rh = float(r[36]) if len(r) > 36 and r[36] else 168.0
                 ra = float(r[37]) if len(r) > 37 and r[37] else 168.0
@@ -4154,7 +4155,24 @@ def run_round_briefing_sync() -> bool:
                     is_short = True
             except Exception:
                 pass
-            all_upcoming.append({"kdt": kdt, "lg": lg, "cat": cat, "short_rest": is_short, "hrs": hrs_diff})
+            home_nm = r[3].strip() if len(r) > 3 else ""
+            away_nm = r[4].strip() if len(r) > 4 else ""
+            try:
+                lam_v = float(r[5]) if len(r) > 5 and r[5] else 0.0
+                mu_v = float(r[6]) if len(r) > 6 and r[6] else 0.0
+            except Exception:
+                lam_v, mu_v = 0.0, 0.0
+            try:
+                eh_v = float(r[26]) if len(r) > 26 and r[26] else 0.0
+                ea_v = float(r[27]) if len(r) > 27 and r[27] else 0.0
+            except Exception:
+                eh_v, ea_v = 0.0, 0.0
+            all_upcoming.append({
+                "kdt": kdt, "lg": lg, "cat": cat, "short_rest": is_short, "hrs": hrs_diff,
+                "home": home_nm, "away": away_nm, "xg_sum": round(lam_v + mu_v, 2),
+                "elo_sum": round(eh_v + ea_v, 1), "elo_h": eh_v, "elo_a": ea_v,
+                "rh": rh, "ra": ra
+            })
 
     if not all_upcoming:
         return False
@@ -4224,7 +4242,7 @@ def run_round_briefing_sync() -> bool:
     last_dt = upcoming[-1]["kdt"]
     period_disp = " · ".join([f"{sl} {_fmt_range(its)}" for _, sl, its, _ in labeled_buckets])
     cat_sig = "+".join([f"{fl}:{len(its)}" for fl, _, its, _ in labeled_buckets])
-    period_key = f"{first_dt.strftime('%Y-%m-%d')}~{last_dt.strftime('%Y-%m-%d')}|{cat_sig}#v10"
+    period_key = f"{first_dt.strftime('%Y-%m-%d')}~{last_dt.strftime('%Y-%m-%d')}|{cat_sig}#v11"
     today_str = now.strftime("%Y-%m-%d")
 
     # 이미 같은 일정·대회 구간(v6)으로 최근 1일 이내 생성된 총평이 AQ1에 있으면 API 호출 스킵
@@ -4264,53 +4282,103 @@ def run_round_briefing_sync() -> bool:
     else:
         fatigue_ctx = "일정 간격이 비교적 안정적이어서 팀별 기본 전력·상성·부상 변수가 정직하게 반영되는 흐름임"
 
+    # 실전 퀀트 하이라이트 추출 (빅매치·단기휴식·최고 기대득점 화력전)
+    named_upcoming = [x for x in upcoming if x.get("home") and x.get("away")]
+    big_matches = sorted(
+        [x for x in named_upcoming if x.get("elo_h", 0) > 0 and x.get("elo_a", 0) > 0],
+        key=lambda x: x["elo_sum"], reverse=True
+    )[:2]
+    big_str = " · ".join(
+        f"{x['home']} vs {x['away']} ({x['lg']}, Elo {int(round(x['elo_h']))}:{int(round(x['elo_a']))})"
+        for x in big_matches
+    ) if big_matches else "주요 상위권 맞대결 다수"
+
+    xg_matches = sorted(
+        [x for x in named_upcoming if x.get("xg_sum", 0) > 0],
+        key=lambda x: x["xg_sum"], reverse=True
+    )[:2]
+    xg_str = " · ".join(
+        f"{x['home']} vs {x['away']} (합산 xG {x['xg_sum']:.2f})"
+        for x in xg_matches
+    ) if xg_matches else "다득점 화력전 후보 포함"
+
+    sr_examples = []
+    for x in named_upcoming:
+        if x.get("short_rest"):
+            if x.get("rh", 168) <= 72:
+                sr_examples.append(f"{x['home']}({int(round(x['rh']))}h)")
+            if x.get("ra", 168) <= 72:
+                sr_examples.append(f"{x['away']}({int(round(x['ra']))}h)")
+        if len(sr_examples) >= 3:
+            break
+    sr_ex_str = " · ".join(sr_examples[:3]) if sr_examples else "일정 간격 안정"
+
     headline = ""
     bullets = []
     headline_en = ""
     bullets_en = []
-    briefing_models = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-3.8-flash", "gemini-4-hydrogen"]
+    briefing_models = ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
 
     if GEMINI_API_KEY:
         if len(labeled_buckets) >= 2:
             tag_rule = (
-                f"각 대회 블록마다 딱 1개씩만 핵심 포인트를 작성해, 총 {len(labeled_buckets)}개 포인트로 출력하세요. "
-                f"같은 태그를 두 번 반복하지 마세요. 반드시 아래 태그를 그대로 맨 앞에 붙이세요: " + ", ".join(exact_tags)
+                f"각 대회 블록마다 핵심 포인트 1개씩(총 {len(labeled_buckets)}개)을 작성하세요. "
+                f"같은 태그를 반복하지 말고 반드시 아래 태그를 맨 앞에 그대로 붙이세요: " + ", ".join(exact_tags)
             )
         else:
             tag_rule = (
-                f"단일 대회({exact_tags[0]}) 구간이므로, 핵심 관전 포인트 3개를 작성하되 "
-                f"첫 번째 포인트 맨 앞에만 '{exact_tags[0]} '를 붙이고 나머지 2개는 태그 없이 자연스럽게 작성하세요."
+                f"단일 대회({exact_tags[0]}) 구간이므로 핵심 관전 포인트 3개를 작성하세요. "
+                f"첫 번째 포인트 맨 앞에만 '{exact_tags[0]} '를 붙이고, 두 번째와 세 번째 포인트는 태그 없이 "
+                f"각각 '빅매치·전술 흐름'과 '체력·기대득점(xG) 변수' 관점으로 구체적이고 실속 있게 작성하세요."
             )
         prompt = (
-            f"당신은 한국 축구 데이터 분석 플랫폼 '경기판단 챌린지'의 수석 에디터입니다.\n"
-            f"아래 현재 라운드의 대회별 일정과 성격을 정확히 구분해, 이용자가 판단 전 읽으면 실전 도움이 되는 깔끔한 라운드 총평을 작성하세요.\n\n"
+            f"당신은 한국 축구 데이터 분석 플랫폼 '경기판단 챌린지(ApexJudge)'의 수석 에디터입니다.\n"
+            f"아래 이번 라운드의 실제 경기 데이터(빅매치·단기휴식·기대득점 xG)를 바탕으로, 독자가 경기를 보기 전에 읽으면 실질적 도움이 되는 고품격 라운드 총평을 작성하세요.\n\n"
             f"[현재 라운드 대회별 일정 ({period_disp}, 총 {len(upcoming)}경기)]\n"
             f"{buckets_ctx_str}\n\n"
-            f"[거시 컨텍스트]\n"
+            f"[실제 라운드 핵심 데이터]\n"
+            f"- 주요 빅매치(ClubElo 상위): {big_str}\n"
+            f"- 최고 기대득점 화력전(xG 상위): {xg_str}\n"
+            f"- 72시간 이하 단기휴식 팀 예시: {sr_ex_str} (총 {short_rest_cnt}경기)\n"
             f"- 일정·체력 흐름: {fatigue_ctx}\n"
             f"- 시즌 시기 특성: {season_ctx}\n\n"
             f"[엄격한 작성 규칙]\n"
             f"1) {tag_rule}\n"
-            f"2) 챔피언스리그는 2024/25 시즌부터 개편된 '리그 페이즈(36개 팀 단일 순위)' 방식이므로 절대 '조별리그'라고 쓰지 마세요.\n"
-            f"3) 특정 구단명이나 특정 경기 이름은 언급하지 말고 대회·라운드 전체에 통용되는 전략적 흐름만 쓰세요.\n"
-            f"4) '베팅', '배당 수익', '도박' 표현 금지. 새벽 직전 '선발 라인업 확인' 같은 뻔한 권고 금지.\n"
-            f"5) 각 포인트는 75자 이내로 구체적이고 읽기 쉽게 작성하고, 동일한 내용의 자연스러운 영문 버전(headline_en, bullets_en; 태그는 [UCL · ...] / [Europa · ...] / [League · ...] 형태)도 함께 작성하세요.\n"
-            f"6) 쉼표(,)·줄바꿈·마크다운 없이 아래 JSON 1개만 출력하세요.\n"
-            f'   {{"headline": "32자 이내 한글 제목", "bullets": ["한글 포인트1", "한글 포인트2"], "headline_en": "Concise English headline", "bullets_en": ["English bullet 1", "English bullet 2"]}}'
+            f"2) 제목(headline)은 공백 포함 20~38자 이내의 자연스럽고 완결된 한글 명사구(예: '리버풀·토트넘 빅매치와 박싱데이 단기휴식 변수')로 작성하세요. 절대 글자 수에 맞춰 단어나 음절 중간을 자르지 마세요.\n"
+            f"3) 모든 한글 문장은 맞춤법·띄어쓰기·조사를 완벽하게 검수하고, 반드시 마침표(.)로 깔끔하게 끝맺으세요. 오탈자(예: '저사' 등) 절대 금지.\n"
+            f"4) 구단명은 한국 축구 팬에게 익숙한 자연스러운 한글 구단명(예: 리버풀·토트넘·AC 밀란·아스널)으로 표기하고, 영문 버전에는 공식 영문 구단명을 쓰세요.\n"
+            f"5) 챔피언스리그는 '리그 페이즈'로 표기하고 절대 '조별리그'라고 쓰지 마세요. '베팅', '배당', '도박', '마킹' 표현은 절대 금지합니다.\n"
+            f"6) 각 포인트는 75~115자 분량으로 구체적인 팀명·수치(단기휴식 경기 수·합산 xG 등)를 녹여 알차게 작성하고, 동일한 내용의 자연스러운 영문 버전(headline_en, bullets_en; 태그는 [UCL · ...] / [Europa · ...] / [League · ...] 형태)도 함께 작성하세요.\n"
+            f"7) 쉼표(,)·줄바꿈·마크다운 없이 아래 JSON 1개만 출력하세요.\n"
+            f'   {{"headline": "완결된 한글 제목", "bullets": ["한글 포인트1.", "한글 포인트2.", "한글 포인트3."], "headline_en": "Complete concise English headline", "bullets_en": ["English bullet 1.", "English bullet 2.", "English bullet 3."]}}'
         )
+        def _clean_ko_sentence(s: str) -> str:
+            t = (
+                str(s or "").replace(",", "·").replace("::", " ").replace("||", " ")
+                .replace("베팅", "판단").replace("배당", "시장 지수").replace("마킹", "판단")
+                .replace("조별리그", "리그 페이즈").replace("집중력 저사", "집중력 저하").strip()
+            )
+            if t and t[-1] not in ".!?":
+                t += "."
+            return t
+
+        def _clean_en_sentence(s: str) -> str:
+            t = str(s or "").replace(",", "·").replace("::", " ").replace("||", " ").replace("<<EN>>", " ").strip()
+            if t and t[-1] not in ".!?":
+                t += "."
+            return t
+
         for model_name in briefing_models:
             try:
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={GEMINI_API_KEY}"
-                rb_cfg = {"temperature": 0.25, "maxOutputTokens": 1500}
-                if "gemini-4" in model_name or "3.8" in model_name:
-                    rb_cfg["thinkingConfig"] = {"thinkingLevel": "low"}
+                rb_cfg = {"temperature": 0.3, "maxOutputTokens": 2000}
                 payload = {
                     "contents": [{"parts": [{"text": prompt}]}],
                     "generationConfig": rb_cfg,
                 }
                 if _ALL_GEMINI_DISABLED:
                     break
-                resp = requests.post(url, json=payload, timeout=35)
+                resp = requests.post(url, json=payload, timeout=40)
                 if resp.status_code == 402:
                     print(f"[라운드 총평] {model_name} 402 크레딧 소진 -> 즉시 중단")
                     break
@@ -4323,20 +4391,16 @@ def run_round_briefing_sync() -> bool:
                     m_json = re.search(r"\{[\s\S]*\}", raw_txt)
                     if m_json:
                         obj = json.loads(m_json.group(0))
-                        headline = str(obj.get("headline") or "").replace(",", "·").replace("::", " ").replace("||", " ").strip()
+                        cand_hl = str(obj.get("headline") or "").replace(",", "·").replace("::", " ").replace("||", " ").replace("베팅", "판단").replace("배당", "시장 지수").strip()
                         raw_b = obj.get("bullets") or []
-                        bullets = [
-                            str(x).replace(",", "·").replace("::", " ").replace("||", " ").replace("베팅", "판단").replace("조별리그", "리그 페이즈").strip()
-                            for x in raw_b if str(x).strip()
-                        ][:4]
-                        headline_en = str(obj.get("headline_en") or "").replace(",", "·").replace("::", " ").replace("||", " ").replace("<<EN>>", " ").strip()
+                        cand_b = [_clean_ko_sentence(x) for x in raw_b if str(x).strip()][:4]
+                        cand_hl_en = str(obj.get("headline_en") or "").replace(",", "·").replace("::", " ").replace("||", " ").replace("<<EN>>", " ").strip()
                         raw_b_en = obj.get("bullets_en") or []
-                        bullets_en = [
-                            str(x).replace(",", "·").replace("::", " ").replace("||", " ").replace("<<EN>>", " ").strip()
-                            for x in raw_b_en if str(x).strip()
-                        ][:4]
-                        if headline and len(bullets) >= 1:
-                            print(f"[라운드 총평] {model_name} 생성 성공 ({cat_sig})")
+                        cand_b_en = [_clean_en_sentence(x) for x in raw_b_en if str(x).strip()][:4]
+                        if len(cand_hl) >= 10 and len(cand_b) >= 2:
+                            headline, bullets = cand_hl, cand_b
+                            headline_en, bullets_en = cand_hl_en, cand_b_en
+                            print(f"[라운드 총평] {model_name} 생성 성공 ({cat_sig}) -> {headline}")
                             break
             except Exception as e:
                 print(f"[라운드 총평] {model_name} 실패: {e}")
