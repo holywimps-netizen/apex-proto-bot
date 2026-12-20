@@ -4109,6 +4109,138 @@ def _classify_round_competition(lg: str) -> str:
     return "리그 경기"
 
 
+
+
+def run_pre_kickoff_lineup_sync() -> int:
+    """[--mode score 전용 초경량] 킥오프 90분 전 ~ 9분 후 임박 경기의 ESPN 확정 선발만 빠르게 AP열에 반영"""
+    try:
+        gc = gspread.service_account(filename=SERVICE_ACCOUNT_FILE)
+        sh = gc.open_by_key(SPREADSHEET_ID)
+        ws = sh.worksheet(MAIN_SHEET_NAME)
+        all_rows = ws.get_all_values()
+    except Exception as e:
+        print(f"  [임박 선발확정] 시트 접속 실패: {e}")
+        return 0
+
+    if len(all_rows) < 2:
+        return 0
+
+    now = _now_kst()
+    targets = []
+    needed_slugs_dates = set()
+
+    for idx, row in enumerate(all_rows[1:], start=2):
+        if len(row) < 5:
+            continue
+        match_id = row[0].strip()
+        league = row[1].strip()
+        kickoff_str = row[2].strip()
+        home_team = row[3].strip()
+        away_team = row[4].strip()
+        curr_ao = row[40].strip() if len(row) > 40 else ""
+        curr_ap = row[41].strip() if len(row) > 41 else ""
+
+        if not match_id or not home_team or not away_team or curr_ao.startswith("FINAL|"):
+            continue
+
+        # 양 팀 모두 한/영 선발확정이 이미 채워져 있으면 스킵
+        if (
+            curr_ap
+            and len(re.findall(r"선발확정:\s*[가-힣]", curr_ap)) >= 2
+            and curr_ap.count("Confirmed XI:") >= 2
+        ):
+            continue
+
+        kdt = _parse_kst_dt(kickoff_str)
+        if not kdt:
+            continue
+        hrs_to_ko = (kdt - now).total_seconds() / 3600.0
+        # 킥오프 90분 전 ~ 킥오프 9분 후 구간만 초경량 감시
+        if not (-0.15 <= hrs_to_ko <= 1.5):
+            continue
+
+        slug = _get_espn_slug(league)
+        if not slug:
+            continue
+
+        needed_slugs_dates.add((slug, kdt.strftime("%Y%m%d")))
+        needed_slugs_dates.add((slug, (kdt - timedelta(days=1)).strftime("%Y%m%d")))
+        targets.append((idx, league, home_team, away_team, slug, curr_ap, hrs_to_ko))
+
+    if not targets:
+        print("  [임박 선발확정] 킥오프 90분 이내 미반영 경기 없음 -> 즉시 스킵")
+        return 0
+
+    print(f"▶ [임박 선발확정] 킥오프 90분 이내 미반영 {len(targets)}경기 ESPN 선발 점검 중...")
+    espn_event_map: Dict[Tuple[str, str, str], str] = {}
+    for slug, d_str in needed_slugs_dates:
+        url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/scoreboard?dates={d_str}"
+        try:
+            resp = requests.get(url, timeout=7)
+            if resp.status_code == 200:
+                for ev in resp.json().get("events", []):
+                    eid = str(ev.get("id") or "")
+                    comps = ev.get("competitions", [])
+                    if not comps or not eid:
+                        continue
+                    competitors = comps[0].get("competitors", [])
+                    h_c = next((c for c in competitors if c.get("homeAway") == "home"), None)
+                    a_c = next((c for c in competitors if c.get("homeAway") == "away"), None)
+                    if h_c and a_c:
+                        hn = h_c.get("team", {}).get("displayName", "")
+                        an = a_c.get("team", {}).get("displayName", "")
+                        espn_event_map[(slug, hn, an)] = eid
+        except Exception:
+            pass
+
+    batch_updates = []
+    updated_cnt = 0
+    for idx, league, home_team, away_team, slug, curr_ap, hrs_to_ko in targets:
+        matched_eid = ""
+        for (s_key, hn, an), eid in espn_event_map.items():
+            if s_key == slug and _teams_match(home_team, [hn]) and _teams_match(away_team, [an]):
+                matched_eid = eid
+                break
+        if not matched_eid:
+            continue
+
+        _, _, h_xi_pair, a_xi_pair = _extract_espn_event_issues(slug, matched_eid, home_team, away_team)
+        h_xi_ko, h_xi_en = h_xi_pair or ("", "")
+        a_xi_ko, a_xi_en = a_xi_pair or ("", "")
+        if not (h_xi_ko or h_xi_en or a_xi_ko or a_xi_en):
+            continue
+
+        prev_h, prev_a = _split_existing_ap(curr_ap)
+        if not prev_h:
+            h_ko_tag = _to_ko_search_name(home_team)
+            prev_h = f"ℹ️ [{h_ko_tag}] 현재까지 확인된 특이 결장 보고 없음 <<EN>> ℹ️ [{home_team}] No major injury or suspension absences reported"
+        if not prev_a:
+            a_ko_tag = _to_ko_search_name(away_team)
+            prev_a = f"ℹ️ [{a_ko_tag}] 현재까지 확인된 특이 결장 보고 없음 <<EN>> ℹ️ [{away_team}] No major injury or suspension absences reported"
+
+        if h_xi_ko or h_xi_en:
+            prev_h = _append_bilingual_lineup(prev_h, h_xi_ko, h_xi_en)
+        if a_xi_ko or a_xi_en:
+            prev_a = _append_bilingual_lineup(prev_a, a_xi_ko, a_xi_en)
+        prev_h = _repair_english_lineup_ko(prev_h, home_team)
+        prev_a = _repair_english_lineup_ko(prev_a, away_team)
+
+        new_ap = f"홈: {prev_h} || 원정: {prev_a}"
+        if new_ap != curr_ap and _has_real_issue_text(new_ap):
+            batch_updates.append({"range": f"AP{idx}", "values": [[new_ap]]})
+            updated_cnt += 1
+            print(f"  [임박 선발확정] AP{idx} 반영 완료: {home_team} vs {away_team} (T{hrs_to_ko:+.2f}h)")
+
+    if batch_updates and not DRY_RUN:
+        try:
+            ws.batch_update(batch_updates, value_input_option="RAW")
+            print(f"✅ [임박 선발확정] 총 {updated_cnt}경기 선발 명단 시트 즉시 반영 완료")
+        except Exception as e:
+            print(f"  [임박 선발확정] 시트 배치 저장 실패: {e}")
+            return 0
+    return updated_cnt
+
+
 def run_round_briefing_sync() -> bool:
     """현재 기준 근접 라운드(향후 84시간 내)만 추려 대회·연속 일정 블록별(리그 마감/주말 리그·챔피언스리그·컵대회·A매치)로 명확히 구분해 Gemini 4로 라운드 총평을 AQ1에 자동 기록"""
     try:
@@ -5183,6 +5315,8 @@ async def main():
         if args.mode in ("all", "score"):
             await asyncio.to_thread(run_free_score_sync)
             await asyncio.to_thread(run_nba_sync)
+            if args.mode == "score":
+                await asyncio.to_thread(run_pre_kickoff_lineup_sync)
         print("✅ [클라우드 1회 실행 완료] 정상 종료합니다.")
         return
 
