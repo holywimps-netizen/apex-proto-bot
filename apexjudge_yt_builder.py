@@ -434,6 +434,7 @@ def get_dur(audio_path):
 
 
 async def build_video(sport, max_games, out_root):
+    out_root = os.path.abspath(out_root)
     os.makedirs(out_root, exist_ok=True)
     work = os.path.join(out_root, "_work")
     slide_dir, logo_dir, audio_dir, clip_dir = [os.path.join(work, d) for d in ("slides", "logos", "audio", "clips")]
@@ -507,7 +508,7 @@ async def build_video(sport, max_games, out_root):
                 "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
                 "-t", f"{clip_dur:.3f}", clip_p,
             ], check=True)
-            cf.write(f"file '{clip_p}'\n")
+            cf.write(f"file '{os.path.abspath(clip_p)}'\n")
 
     out_mp4 = os.path.join(out_root, f"apexjudge_{sport}_{date_label}.mp4")
     subprocess.run([
