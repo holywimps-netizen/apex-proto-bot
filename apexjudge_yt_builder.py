@@ -73,6 +73,7 @@ NBA_KO = {
 
 
 ORDINALS_KO = ["첫 번째", "두 번째", "세 번째", "네 번째", "다섯 번째", "여섯 번째", "일곱 번째"]
+COUNTS_KO = {1: "한", 2: "두", 3: "세", 4: "네", 5: "다섯", 6: "여섯", 7: "일곱"}
 
 def has_batchim(word):
     if not word:
@@ -321,10 +322,10 @@ def normalize_game(m, sport):
             "ko_h": ko_h, "ko_a": ko_a, "time": raw_t, "date_full": date_full,
             "logo_h": m.get("logo_h"), "logo_a": m.get("logo_a"),
             "rec_h": f"Elo {elo_obj.get('home', '-')}", "rec_a": f"Elo {elo_obj.get('away', '-')}",
-            "shin_h": shin_h, "shin_a": shin_a, "mod_h": mod_h, "mod_a": mod_a,
+            "shin_h": shin_h, "shin_d": shin_d, "shin_a": shin_a, "mod_h": mod_h, "mod_d": mod_d, "mod_a": mod_a,
             "mid_line": f"예상 xG  {exp_xg.get('home', '-')} : {exp_xg.get('away', '-')}",
-            "m1_label": "기대득점 (xG)", "m1_val": f"{avg_xg.get('home', '-')}  vs  {avg_xg.get('away', '-')}",
-            "m2_label": "허용 xGA", "m2_val": f"{xga_obj.get('home', '-')}  vs  {xga_obj.get('away', '-')}",
+            "m1_label": "AI 예상 xG", "m1_val": f"{exp_xg.get('home', '-')}  vs  {exp_xg.get('away', '-')}",
+            "m2_label": "시즌 평균 xG", "m2_val": f"{avg_xg.get('home', '-')}  vs  {avg_xg.get('away', '-')}",
             "right_l1": f"직전 휴식 {rest_obj.get('home_hours', '-')}h vs {rest_obj.get('away_hours', '-')}h",
             "right_l2": f"역습 노출 {ce_h} / {ce_a} · 2.5오버 {over25}%",
             "alert": alert_txt,
@@ -427,13 +428,14 @@ def render_all_graphics(games, sport, out_dir, slide_dir, logo_dir):
 
         # Big Prob Bars
         draw_rounded(draw, [56, 328, 1864, 586], 22, CARD, outline=BORDER, width=2)
-        for ri, (lbl, pl, pr, col_l, col_r) in enumerate([
-            ("시장 기대 승률 (Shin)", g["shin_h"], g["shin_a"], accent, (59, 130, 246)),
-            (f"AI 모델 승률 ({metric_cnt} 지표)", g["mod_h"], g["mod_a"], EMERALD, BLUE),
+        for ri, (lbl, pl, pd, pr, col_l, col_r) in enumerate([
+            ("시장 기대 승률 (Shin)", g["shin_h"], g.get("shin_d"), g["shin_a"], accent, (59, 130, 246)),
+            (f"AI 모델 승률 ({metric_cnt} 지표)", g["mod_h"], g.get("mod_d"), g["mod_a"], EMERALD, BLUE),
         ]):
             by = 396 + ri * 110
             draw.text((102, by - 46), lbl, font=fnt(32), fill=NAVY)
-            draw_text_right(draw, 1818, by - 46, f"홈 {pl:.1f}%  :  원정 {pr:.1f}%", font=fnt(32), fill=col_l)
+            hdr_txt = f"홈 {pl:.1f}% · 무 {pd:.1f}% · 원정 {pr:.1f}%" if pd is not None else f"홈 {pl:.1f}%  :  원정 {pr:.1f}%"
+            draw_text_right(draw, 1818, by - 46, hdr_txt, font=fnt(32), fill=col_l)
             draw_rounded(draw, [102, by, 1818, by + 62], 16, (226, 232, 240))
             tot = max(pl + pr, 1.0)
             lw = max(130, int(1716 * (pl / tot)))
@@ -619,9 +621,9 @@ async def build_video(sport, max_games, out_root):
     segments = []
     if has_dev_intro:
         segments.append(("slide_00_dev.png", dev_intro_path, None))
-        intro_tts = f"{format_date_ko(date_label)} 펼쳐질 {tts_clean(sport_kr)} 주요 {len(games)}경기를 {metric_cnt} AI 퀀트 지표와 6축 변수 경보로 바로 짚어드리겠습니다."
+        intro_tts = f"{format_date_ko(date_label)} 펼쳐질 {tts_clean(sport_kr)} 주요 {COUNTS_KO.get(len(games), len(games))} 경기를 {metric_cnt} AI 퀀트 지표와 6축 변수 경보로 바로 짚어드리겠습니다."
     else:
-        intro_tts = f"안녕하세요, 데이터로 스포츠를 읽는 경기판단 챌린지입니다. {format_date_ko(date_label)} 펼쳐질 {tts_clean(sport_kr)} 주요 {len(games)}경기를 {metric_cnt} AI 퀀트 지표와 6축 변수 경보로 빠르게 짚어드립니다."
+        intro_tts = f"안녕하세요, 데이터로 스포츠를 읽는 경기판단 챌린지입니다. {format_date_ko(date_label)} 펼쳐질 {tts_clean(sport_kr)} 주요 {COUNTS_KO.get(len(games), len(games))} 경기를 {metric_cnt} AI 퀀트 지표와 6축 변수 경보로 빠르게 짚어드립니다."
     segments.append(("slide_00_intro.png", "seg_00.mp3", intro_tts))
     for i, g in enumerate(games):
         segments.append((f"slide_{i+1:02d}.png", f"seg_{i+1:02d}.mp3", f"{ORDINALS_KO[i] if i < len(ORDINALS_KO) else str(i+1) + '번째'} 경기, " + g["script"]))
@@ -683,7 +685,7 @@ async def build_video(sport, max_games, out_root):
         uf.write(f"[유튜브 제목]\n{date_label[5:]} {sport_kr} {match_headline} 등 핵심 {len(games)}경기 AI 데이터 리포트 | 경기판단 챌린지\n\n")
         uf.write("[유튜브 설명란 (그대로 복사 붙여넣기)]\n")
         uf.write(f"데이터로 스포츠를 읽는 경기판단 챌린지(ApexJudge)입니다.\n")
-        uf.write(f"{date_label} {sport_kr} 주요 {len(games)}경기를 AI 퀀트 지표와 6축 변수 경보로 정리했습니다.\n\n")
+        uf.write(f"{date_label} {sport_kr} 주요 {COUNTS_KO.get(len(games), len(games))} 경기를 AI 퀀트 지표와 6축 변수 경보로 정리했습니다.\n\n")
         uf.write("▶ 무료 전체 지표 & 실시간 결장 브리핑: https://apexjudge.com\n")
         uf.write("▶ 100% 무료 · 금전 거래 및 사행성 무관 순수 스포츠 데이터 연구소\n")
         uf.write("▶ 네이버 블로그(The라운드): https://blog.naver.com/apexjudge\n\n")
