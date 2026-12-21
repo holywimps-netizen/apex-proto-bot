@@ -1,0 +1,73 @@
+name: ApexJudge Weekly YouTube Video Generator
+
+on:
+  workflow_dispatch:
+    inputs:
+      sport:
+        description: "생성할 종목 선택 (nba 또는 soccer)"
+        required: true
+        default: "nba"
+        type: choice
+        options:
+          - nba
+          - soccer
+      max_games:
+        description: "다룰 경기 수 (기본 5경기)"
+        required: false
+        default: "5"
+  schedule:
+    # 매주 화요일 오전 07:00 KST (월요일 22:00 UTC) -> NBA 자동 생성
+    - cron: "0 22 * * 1"
+    # 매주 토요일 오전 07:00 KST (금요일 22:00 UTC) -> 유럽 축구 자동 생성
+    - cron: "0 22 * * 5"
+
+jobs:
+  build-youtube-package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install system deps (ffmpeg + Korean font)
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ffmpeg fonts-noto-cjk
+
+      - name: Install Python deps
+        run: |
+          pip install pillow edge-tts
+
+      - name: Determine sport
+        id: pick
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "sport=${{ github.event.inputs.sport }}" >> $GITHUB_OUTPUT
+            echo "max_games=${{ github.event.inputs.max_games }}" >> $GITHUB_OUTPUT
+          else
+            DOW=$(date -u +%u)
+            if [ "$DOW" = "5" ]; then
+              echo "sport=soccer" >> $GITHUB_OUTPUT
+            else
+              echo "sport=nba" >> $GITHUB_OUTPUT
+            fi
+            echo "max_games=5" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Build YouTube MP4, Thumbnail & Upload Text
+        run: |
+          python3 apexjudge_yt_builder.py --sport "${{ steps.pick.outputs.sport }}" --max-games "${{ steps.pick.outputs.max_games }}" --out-dir yt_output
+
+      - name: Upload YouTube Package Artifact (7 days retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: apexjudge-youtube-${{ steps.pick.outputs.sport }}-${{ github.run_number }}
+          path: |
+            yt_output/*.mp4
+            yt_output/*.png
+            yt_output/*.txt
+          retention-days: 7
