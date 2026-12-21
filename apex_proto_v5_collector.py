@@ -602,7 +602,7 @@ _CLUB_HISTORY_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
 # ==============================================================================
 _ESPN_TEAM_ID_MAP: Dict[str, Tuple[str, str]] = {}
 _SOT_FDUK_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
-_SOT_FDUK_LAST5_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
+_FDUK_RECENT5_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
 
 _FDUK_DIVISIONS: Tuple[str, ...] = (
     "E0", "SP1", "D1", "I1", "F1",
@@ -670,8 +670,26 @@ def _norm_fduk_team(name: str) -> str:
     return _FDUK_TEAM_ALIASES.get(base, base)
 
 
+def _poisson_match_xpts(xg_for: float, xg_against: float) -> float:
+    """경기별 (xG, xGA)로 푸아송 기대 승점(xPTS, 0~3점) 정밀 계산"""
+    xf = max(0.01, min(8.0, float(xg_for)))
+    xa = max(0.01, min(8.0, float(xg_against)))
+    pf = [math.exp(-xf) * (xf ** k) / math.factorial(k) for k in range(9)]
+    pa = [math.exp(-xa) * (xa ** k) / math.factorial(k) for k in range(9)]
+    pw = 0.0
+    pd_ = 0.0
+    for i in range(9):
+        for j in range(9):
+            p = pf[i] * pa[j]
+            if i > j:
+                pw += p
+            elif i == j:
+                pd_ += p
+    return 3.0 * pw + pd_
+
+
 def fetch_football_data_sot_map(force_refresh: bool = False) -> Dict[str, Tuple[float, float, int]]:
-    """football-data.co.uk 무료 시즌 CSV에서 팀별 (평균 유효슈팅, 평균 허용 유효슈팅, 경기수) 집계"""
+    """football-data.co.uk 무료 시즌 CSV에서 팀별 시즌 SOT + 최근 5경기(SOT·xG·xGA·실제승점·기대승점) 동시 집계"""
     if (
         not force_refresh
         and _SOT_FDUK_CACHE["data"] is not None
@@ -681,11 +699,12 @@ def fetch_football_data_sot_map(force_refresh: bool = False) -> Dict[str, Tuple[
 
     season_code = _current_euro_season_code()
     agg: Dict[str, List[float]] = {}  # key -> [sot_for_sum, sot_against_sum, games]
-    hist_sot: Dict[str, List[Tuple[float, float]]] = {}  # key -> [(sot_for, sot_against), ...] (chronological)
+    # key -> [(sot_f, sot_a, xg_f_or_None, xg_a_or_None, pts_or_None, xpts_or_None), ...]
+    hist_r5: Dict[str, List[Tuple[float, float, Optional[float], Optional[float], Optional[int], Optional[float]]]] = {}
 
-    def _fetch_div(div: str) -> List[Tuple[str, str, float, float]]:
+    def _fetch_div(div: str):
         url = f"https://www.football-data.co.uk/mmz4281/{season_code}/{div}.csv"
-        rows_out: List[Tuple[str, str, float, float]] = []
+        rows_out = []
         try:
             resp = requests.get(
                 url,
@@ -711,57 +730,91 @@ def fetch_football_data_sot_map(force_refresh: bool = False) -> Dict[str, Tuple[
                     ast = float(ast_raw)
                 except ValueError:
                     continue
-                if 0.0 <= hst <= 30.0 and 0.0 <= ast <= 30.0:
-                    rows_out.append((h_name, a_name, hst, ast))
+                if not (0.0 <= hst <= 30.0 and 0.0 <= ast <= 30.0):
+                    continue
+                hxg_val, axg_val = None, None
+                hxg_raw = (r.get("HxG") or "").strip()
+                axg_raw = (r.get("AxG") or "").strip()
+                if hxg_raw and axg_raw:
+                    try:
+                        hv, av = float(hxg_raw), float(axg_raw)
+                        if 0.0 <= hv <= 8.0 and 0.0 <= av <= 8.0:
+                            hxg_val, axg_val = hv, av
+                    except ValueError:
+                        pass
+                h_pts, a_pts = None, None
+                fthg_raw = (r.get("FTHG") or "").strip()
+                ftag_raw = (r.get("FTAG") or "").strip()
+                if fthg_raw and ftag_raw:
+                    try:
+                        hg, ag = int(float(fthg_raw)), int(float(ftag_raw))
+                        h_pts = 3 if hg > ag else (1 if hg == ag else 0)
+                        a_pts = 3 if ag > hg else (1 if ag == hg else 0)
+                    except ValueError:
+                        pass
+                rows_out.append((h_name, a_name, hst, ast, hxg_val, axg_val, h_pts, a_pts))
         except Exception:
             pass
         return rows_out
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         for div_rows in pool.map(_fetch_div, _FDUK_DIVISIONS):
-            for h_name, a_name, hst, ast in div_rows:
+            for h_name, a_name, hst, ast, hxg_val, axg_val, h_pts, a_pts in div_rows:
                 hk = _norm_fduk_team(h_name)
                 ak = _norm_fduk_team(a_name)
+                h_xpts = _poisson_match_xpts(hxg_val, axg_val) if (hxg_val is not None and axg_val is not None) else None
+                a_xpts = _poisson_match_xpts(axg_val, hxg_val) if (hxg_val is not None and axg_val is not None) else None
                 if hk:
                     rec = agg.setdefault(hk, [0.0, 0.0, 0.0])
                     rec[0] += hst
                     rec[1] += ast
                     rec[2] += 1.0
-                    hist_sot.setdefault(hk, []).append((hst, ast))
+                    hist_r5.setdefault(hk, []).append((hst, ast, hxg_val, axg_val, h_pts, h_xpts))
                 if ak:
                     rec = agg.setdefault(ak, [0.0, 0.0, 0.0])
                     rec[0] += ast
                     rec[1] += hst
                     rec[2] += 1.0
-                    hist_sot.setdefault(ak, []).append((ast, hst))
+                    hist_r5.setdefault(ak, []).append((ast, hst, axg_val, hxg_val, a_pts, a_xpts))
 
     result: Dict[str, Tuple[float, float, int]] = {}
     for k, (sf, sa, g) in agg.items():
         if g >= 1.0:
             result[k] = (round(sf / g, 1), round(sa / g, 1), int(g))
 
-    last5_res: Dict[str, Tuple[float, float, int]] = {}
-    for k, seq in hist_sot.items():
+    r5_map: Dict[str, Tuple[float, float, Optional[float], Optional[float], Optional[int], Optional[float], int]] = {}
+    for k, seq in hist_r5.items():
         recent = seq[-5:]
         if len(recent) >= 3:
-            sf5 = sum(x[0] for x in recent) / len(recent)
-            sa5 = sum(x[1] for x in recent) / len(recent)
-            last5_res[k] = (round(sf5, 1), round(sa5, 1), len(recent))
+            n = len(recent)
+            sf5 = round(sum(x[0] for x in recent) / n, 1)
+            sa5 = round(sum(x[1] for x in recent) / n, 1)
+            xg_items = [x for x in recent if x[2] is not None and x[3] is not None]
+            if len(xg_items) == n:
+                xg5 = round(sum(x[2] for x in xg_items) / n, 2)
+                xga5 = round(sum(x[3] for x in xg_items) / n, 2)
+                xpts5 = round(sum(x[5] for x in xg_items), 1)
+            else:
+                xg5, xga5, xpts5 = None, None, None
+            pts_items = [x[4] for x in recent if x[4] is not None]
+            pts5 = int(sum(pts_items)) if len(pts_items) == n else None
+            r5_map[k] = (sf5, sa5, xg5, xga5, pts5, xpts5, n)
 
     now_sot_ts = time.time()
     _SOT_FDUK_CACHE["ts"] = now_sot_ts
     _SOT_FDUK_CACHE["data"] = result
-    _SOT_FDUK_LAST5_CACHE["ts"] = now_sot_ts
-    _SOT_FDUK_LAST5_CACHE["data"] = last5_res
-    print(f"  🎯 [유효슈팅 CSV 집계] 시즌 {season_code} 유럽 리그 {len(result)}개 클럽 실측 SOT · 최근5G({len(last5_res)}팀) 로드 완료")
+    _FDUK_RECENT5_CACHE["ts"] = now_sot_ts
+    _FDUK_RECENT5_CACHE["data"] = r5_map
+    xg_cnt = sum(1 for v in r5_map.values() if v[2] is not None)
+    print(f"  🎯 [CSV 통합 집계] 시즌 {season_code} 유럽 {len(result)}팀 SOT · 최근5G({len(r5_map)}팀 / 실측xG·xPTS {xg_cnt}팀) 로드 완료")
     return result
 
 
-def fetch_football_data_sot_last5_map() -> Dict[str, Tuple[float, float, int]]:
-    """추가 API 호출 없이 이미 수집된 football-data CSV에서 팀별 최근 5경기 (유효슈팅, 허용 유효슈팅, 경기수) 반환"""
-    if _SOT_FDUK_LAST5_CACHE["data"] is None:
+def fetch_football_data_recent5_map() -> Dict[str, Tuple[float, float, Optional[float], Optional[float], Optional[int], Optional[float], int]]:
+    """추가 API 호출 없이 football-data CSV에서 팀별 최근 5경기 (sotF, sotA, xg, xga, pts, xpts, n) 반환"""
+    if _FDUK_RECENT5_CACHE["data"] is None:
         fetch_football_data_sot_map()
-    return _SOT_FDUK_LAST5_CACHE["data"] or {}
+    return _FDUK_RECENT5_CACHE["data"] or {}
 
 
 def _lookup_team_sot(
@@ -908,7 +961,6 @@ def _format_sot_cell(
 # ==========================================
 UNDERSTAT_LEAGUES = ("EPL", "La_liga", "Bundesliga", "Serie_A", "Ligue_1")
 _UNDERSTAT_XG_MEM_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
-_UNDERSTAT_LAST5_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
 _UNDERSTAT_ALIASES = {
     "man city": "manchester city",
     "manchester city": "manchester city",
@@ -1004,7 +1056,6 @@ def fetch_understat_season_xg_map() -> Dict[str, Tuple[float, float, int]]:
     }
 
     xg_map: Dict[str, Tuple[float, float, int]] = {}
-    last5_map: Dict[str, Tuple[float, float, float, float, int]] = {}  # (xg5, xga5, pts5, xpts5, n5)
     for lg in UNDERSTAT_LEAGUES:
         parsed_league = False
         for season_yr in season_candidates:
@@ -1045,28 +1096,8 @@ def fetch_understat_season_xg_map() -> Dict[str, Tuple[float, float, int]]:
                     if n_games >= 1:
                         avg_xg = round(xg_sum / n_games, 2)
                         avg_npxg = round(min(npxg_sum / n_games, avg_xg), 2)
-                        t_key = _norm_team(title)
-                        xg_map[t_key] = (avg_xg, avg_npxg, n_games)
+                        xg_map[_norm_team(title)] = (avg_xg, avg_npxg, n_games)
                         loaded_cnt += 1
-                        # ★ 추가 호출 없이 Understat history 배열 마지막 5경기(xG·xGA·실제승점·기대승점) 동시 집계
-                        valid_hist = [g for g in hist if isinstance(g, dict)]
-                        valid_hist.sort(key=lambda g: str(g.get("date") or ""))
-                        rec5 = valid_hist[-5:]
-                        if len(rec5) >= 3:
-                            try:
-                                xg5 = sum(float(g.get("xG", 0.0)) for g in rec5) / len(rec5)
-                                xga5 = sum(float(g.get("xGA", 0.0)) for g in rec5) / len(rec5)
-                                pts5 = sum(float(g.get("pts", 0.0)) for g in rec5)
-                                xpts5 = sum(float(g.get("xpts", 0.0)) for g in rec5)
-                                last5_map[t_key] = (
-                                    round(xg5, 2),
-                                    round(xga5, 2),
-                                    round(pts5, 1),
-                                    round(xpts5, 1),
-                                    len(rec5),
-                                )
-                            except (TypeError, ValueError):
-                                pass
                 if loaded_cnt > 0:
                     parsed_league = True
                     break
@@ -1079,17 +1110,8 @@ def fetch_understat_season_xg_map() -> Dict[str, Tuple[float, float, int]]:
     if xg_map:
         _UNDERSTAT_XG_MEM_CACHE["ts"] = now_ts
         _UNDERSTAT_XG_MEM_CACHE["data"] = xg_map
-        _UNDERSTAT_LAST5_CACHE["ts"] = now_ts
-        _UNDERSTAT_LAST5_CACHE["data"] = last5_map
-        print(f"  ✅ Understat 5대 리그 시즌 xG/npxG({len(xg_map)}팀) · 최근5G xG/xPTS({len(last5_map)}팀) 로드 완료")
+        print(f"  ✅ Understat 5대 리그 시즌 xG/npxG 로드 완료: {len(xg_map)}개 팀")
     return xg_map
-
-
-def fetch_understat_last5_map() -> Dict[str, Tuple[float, float, float, float, int]]:
-    """추가 API 호출 없이 이미 수집된 Understat history에서 최근 5경기 (xG, xGA, pts, xpts, n) 반환"""
-    if _UNDERSTAT_LAST5_CACHE["data"] is None:
-        fetch_understat_season_xg_map()
-    return _UNDERSTAT_LAST5_CACHE["data"] or {}
 
 
 def _lookup_team_understat_xg(
@@ -1140,30 +1162,26 @@ def _format_season_xg_cell(
 
 
 def _format_recent5_cell(
-    h_sot5: Optional[Tuple[float, float, int]],
-    a_sot5: Optional[Tuple[float, float, int]],
-    h_uxg5: Optional[Tuple[float, float, float, float, int]],
-    a_uxg5: Optional[Tuple[float, float, float, float, int]],
+    h_r5: Optional[Tuple[float, float, Optional[float], Optional[float], Optional[int], Optional[float], int]],
+    a_r5: Optional[Tuple[float, float, Optional[float], Optional[float], Optional[int], Optional[float], int]],
 ) -> str:
-    """시트 AY열 저장용 최근 5경기 통합 지표: 'sotF/sotA/xg/xga/pts/xpts|...' (없는 항목은 '-')"""
-    if h_sot5 is None and a_sot5 is None and h_uxg5 is None and a_uxg5 is None:
+    """시트 AY열 저장용 최근 5경기 통합 지표: 'sotF/sotA/xg/xga/pts/xpts|...'"""
+    if h_r5 is None and a_r5 is None:
         return ""
 
-    def _side(sot5, uxg5) -> str:
-        if sot5 is None and uxg5 is None:
+    def _side(r5) -> str:
+        if r5 is None:
             return "-"
-        sf = f"{sot5[0]:.1f}" if sot5 is not None else "-"
-        sa = f"{sot5[1]:.1f}" if sot5 is not None else "-"
-        if uxg5 is not None:
-            xg = f"{uxg5[0]:.2f}"
-            xga = f"{uxg5[1]:.2f}"
-            pts = f"{int(round(uxg5[2]))}"
-            xpts = f"{uxg5[3]:.1f}"
-        else:
-            xg, xga, pts, xpts = "-", "-", "-", "-"
-        return f"{sf}/{sa}/{xg}/{xga}/{pts}/{xpts}"
+        sf, sa, xg, xga, pts, xpts, _ = r5
+        s_sf = f"{sf:.1f}" if sf is not None else "-"
+        s_sa = f"{sa:.1f}" if sa is not None else "-"
+        s_xg = f"{xg:.2f}" if xg is not None else "-"
+        s_xga = f"{xga:.2f}" if xga is not None else "-"
+        s_pts = f"{int(pts)}" if pts is not None else "-"
+        s_xpts = f"{xpts:.1f}" if xpts is not None else "-"
+        return f"{s_sf}/{s_sa}/{s_xg}/{s_xga}/{s_pts}/{s_xpts}"
 
-    return f"{_side(h_sot5, h_uxg5)}|{_side(a_sot5, a_uxg5)}"
+    return f"{_side(h_r5)}|{_side(a_r5)}"
 
 
 def _build_club_schedule_history(all_values: List[List[str]]) -> Dict[str, List[datetime]]:
@@ -1304,9 +1322,8 @@ def run_sheet_sync_scan() -> int:
 
     elo_dict = fetch_club_elo_map()
     sot_map = fetch_football_data_sot_map()
-    sot_last5_map = fetch_football_data_sot_last5_map()
+    recent5_map = fetch_football_data_recent5_map()
     understat_xg_map = fetch_understat_season_xg_map()
-    understat_last5_map = fetch_understat_last5_map()
     espn_sot_cache: Dict[str, Optional[Tuple[float, float, int]]] = {}
     espn_sot_fetched_teams = 0
     batch_updates: List[Dict[str, Any]] = []
@@ -1390,11 +1407,9 @@ def run_sheet_sync_scan() -> int:
                 batch_updates.append({"range": f"AX{row_idx}", "values": [[xg_cell]]})
                 xg_updated_count += 1
             curr_ay = row[50].strip() if len(row) > 50 else ""
-            h_sot5 = _lookup_team_sot(home_team, sot_last5_map)
-            a_sot5 = _lookup_team_sot(away_team, sot_last5_map)
-            h_uxg5 = _lookup_team_understat_xg(home_team, understat_last5_map)
-            a_uxg5 = _lookup_team_understat_xg(away_team, understat_last5_map)
-            r5_cell = _format_recent5_cell(h_sot5, a_sot5, h_uxg5, a_uxg5)
+            h_r5 = _lookup_team_sot(home_team, recent5_map)
+            a_r5 = _lookup_team_sot(away_team, recent5_map)
+            r5_cell = _format_recent5_cell(h_r5, a_r5)
             if r5_cell and ((not curr_ay) or (not is_final_row and curr_ay != r5_cell)):
                 batch_updates.append({"range": f"AY{row_idx}", "values": [[r5_cell]]})
                 r5_updated_count += 1
@@ -1483,7 +1498,7 @@ def run_sheet_sync_scan() -> int:
         for i in range(0, len(batch_updates), chunk_size):
             ws.batch_update(batch_updates[i:i + chunk_size], value_input_option="USER_ENTERED")
             time.sleep(0.5)
-        print(f"\n✅ [시트 무결성 수리 완료] 정밀 퀀트 수리 {updated_count}건 · 실측 유효슈팅(AW열) 갱신 {sot_updated_count}건 · 시즌 xG(AX열) 갱신 {xg_updated_count}건 · 최근5G 지표(AY열) 갱신 {r5_updated_count}건을 기록했습니다!")
+        print(f"\n✅ [시트 무결성 수리 완료] 정밀 퀀트 수리 {updated_count}건 · 실측 유효슈팅(AW열) 갱신 {sot_updated_count}건 · 시즌 xG(AX열) 갱신 {xg_updated_count}건 · 최근5G 통합지표(AY열) 갱신 {r5_updated_count}건을 기록했습니다!")
     else:
         print("\n▶ [스캔 완료] 모든 행이 이미 정밀 퀀트 수치로 완벽히 채워져 있습니다.")
 
