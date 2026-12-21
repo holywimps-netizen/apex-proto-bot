@@ -59,6 +59,8 @@ jobs:
           fi
 
       - name: Build YouTube MP4, Thumbnail & Upload Text
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           python3 apexjudge_yt_builder.py --sport "${{ steps.pick.outputs.sport }}" --max-games "${{ steps.pick.outputs.max_games }}" --out-dir yt_output
 
