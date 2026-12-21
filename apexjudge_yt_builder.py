@@ -174,32 +174,68 @@ def draw_text_right(draw, rx, y, text, font, fill):
     draw.text((rx - (bbox[2] - bbox[0]), y), text, font=font, fill=fill)
 
 
+def _parse_soccer_utc_ms(m):
+    if m.get("utcMs"):
+        return int(m["utcMs"])
+    ko_str = str(m.get("kickoff_kst") or "").strip()
+    if not ko_str:
+        return 0
+    try:
+        date_p, time_p = ko_str.split(" ", 1)
+        y, mo, d = map(int, date_p.split("-"))
+        hh, mm = map(int, time_p.split(":")[:2])
+        kst = datetime.timezone(datetime.timedelta(hours=9))
+        dt = datetime.datetime(y, mo, d, hh, mm, tzinfo=kst)
+        return int(dt.timestamp() * 1000)
+    except Exception:
+        return 0
+
+
 def select_upcoming_games(raw, sport, max_games=5):
     matches = raw if isinstance(raw, list) else raw.get("matches", [])
     now_ms = int(datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000)
-    upcoming = [m for m in matches if (m.get("utcMs") or 0) > now_ms and not m.get("score_raw")]
-    upcoming.sort(key=lambda x: x.get("utcMs", 0))
-    if not upcoming:
-        return []
-    window_ms = 36 * 3600 * 1000 if sport == "soccer" else 24 * 3600 * 1000
-    first_ms = upcoming[0]["utcMs"]
-    pool = [m for m in upcoming if m["utcMs"] - first_ms <= window_ms]
-
-    def interest_score(m):
-        if sport == "nba":
+    if sport == "nba":
+        upcoming = [m for m in matches if (m.get("utcMs") or 0) > now_ms and not m.get("score_raw")]
+        upcoming.sort(key=lambda x: x.get("utcMs", 0))
+        if not upcoming:
+            return []
+        first_ms = upcoming[0]["utcMs"]
+        pool = [m for m in upcoming if m["utcMs"] - first_ms <= 24 * 3600 * 1000]
+        def interest_score(m):
             shin = float(m.get("shin_h") or 50)
             mod = float(m.get("model_win_h") or shin)
             inj = len(m.get("injuries_h") or []) + len(m.get("injuries_a") or [])
             return abs(shin - mod) * 2.0 + min(inj, 8)
-        else:
-            shin = float(m.get("shin_h") or 33)
-            dc = float(m.get("dc_h") or shin)
-            elo_sum = float(m.get("elo_h") or 1500) + float(m.get("elo_a") or 1500)
+        selected = sorted(pool, key=interest_score, reverse=True)[:max_games]
+        selected.sort(key=lambda x: x.get("utcMs", 0))
+        return selected
+    else:
+        upcoming = []
+        for m in matches:
+            ms = _parse_soccer_utc_ms(m)
+            st = str(m.get("status") or "").upper()
+            score_obj = m.get("score") or {}
+            final_sc = score_obj.get("final") if isinstance(score_obj, dict) else m.get("score_raw")
+            if ms > now_ms and st in ("PRE", "", "SCHEDULED") and not final_sc:
+                m["_utcMs"] = ms
+                upcoming.append(m)
+        upcoming.sort(key=lambda x: x["_utcMs"])
+        if not upcoming:
+            return []
+        # Take the upcoming slate (up to 7 days if only a few games in first day, prefer rich 5-game slate)
+        first_ms = upcoming[0]["_utcMs"]
+        # Only include matches in the current 48h slate — never force-pad with next week's games
+        pool = [m for m in upcoming if m["_utcMs"] - first_ms <= 48 * 3600 * 1000]
+        def interest_score_s(m):
+            met = m.get("metrics") or {}
+            shin = float((met.get("shin_fair_prob") or {}).get("home") or 33)
+            dc = float((met.get("dixon_coles") or {}).get("home") or shin)
+            elo = met.get("club_elo") or {}
+            elo_sum = float(elo.get("home") or 1500) + float(elo.get("away") or 1500)
             return abs(shin - dc) * 2.5 + (elo_sum - 3000) / 80.0
-
-    selected = sorted(pool, key=interest_score, reverse=True)[:max_games]
-    selected.sort(key=lambda x: x.get("utcMs", 0))
-    return selected
+        selected = sorted(pool, key=interest_score_s, reverse=True)[:max_games]
+        selected.sort(key=lambda x: x["_utcMs"])
+        return selected
 
 
 def normalize_game(m, sport):
@@ -243,32 +279,63 @@ def normalize_game(m, sport):
             ),
         }
     else:
-        ko_h = m.get("home_ko") or m.get("home", "")
-        ko_a = m.get("away_ko") or m.get("away", "")
-        shin_h = float(m.get("shin_h") or 33.3)
-        shin_a = float(m.get("shin_a") or 33.3)
-        mod_h = float(m.get("dc_h") or shin_h)
-        mod_a = float(m.get("dc_a") or shin_a)
+        ht = m.get("home_team") if isinstance(m.get("home_team"), dict) else {}
+        at = m.get("away_team") if isinstance(m.get("away_team"), dict) else {}
+        ko_h = ht.get("ko") or m.get("home_ko") or ht.get("en") or str(m.get("home", ""))
+        ko_a = at.get("ko") or m.get("away_ko") or at.get("en") or str(m.get("away", ""))
+        k_str = str(m.get("kickoff_kst") or m.get("time") or "")
+        date_full = str(m.get("date_kst") or (k_str.split(" ")[0] if " " in k_str else k_str))
+        raw_t = k_str.split(" ")[-1] if " " in k_str else k_str[:5]
+        if ":" in raw_t and len(raw_t.split(":")[0]) == 1:
+            raw_t = "0" + raw_t
+        met = m.get("metrics") or {}
+        shin_obj = met.get("shin_fair_prob") or {}
+        dc_obj = met.get("dixon_coles") or {}
+        xg_obj = met.get("xg") or {}
+        exp_xg = xg_obj.get("expected_today") or {}
+        avg_xg = xg_obj.get("season_avg") or {}
+        xga_obj = xg_obj.get("xga") or {}
+        ppda_obj = met.get("ppda") or {}
+        rest_obj = met.get("rest") or {}
+        elo_obj = met.get("club_elo") or {}
+        ce_obj = m.get("counter_exposure") or {}
+        ce_h = (ce_obj.get("home") or {}).get("grade_ko", "보통")
+        ce_a = (ce_obj.get("away") or {}).get("grade_ko", "보통")
+        vol_obj = m.get("volatility_alert") or {}
+        vol_badge = vol_obj.get("badge_label_ko") or ""
+
+        shin_h = float(shin_obj.get("home") or m.get("shin_h") or 33.3)
+        shin_d = float(shin_obj.get("draw") or 25.0)
+        shin_a = float(shin_obj.get("away") or m.get("shin_a") or 33.3)
+        mod_h = float(dc_obj.get("home") or m.get("dc_h") or shin_h)
+        mod_d = float(dc_obj.get("draw") or 25.0)
+        mod_a = float(dc_obj.get("away") or m.get("dc_a") or shin_a)
         gap = round(abs(shin_h - mod_h), 1)
+        raw_lg = str(m.get("league") or "유럽축구")
+        lg_map = {"La Liga - Spain": "라리가", "La Liga": "라리가", "Premier League": "EPL", "Bundesliga": "분데스리가", "Serie A": "세리에A", "Ligue 1": "리그1", "UCL": "UCL"}
+        lg = lg_map.get(raw_lg, raw_lg)
+        over25 = dc_obj.get("over_2_5", "-")
+        alert_txt = f"▲ {vol_badge} · " if vol_badge else "▲ 변수 체크 · "
+        alert_txt += f"AI-시장 {gap}%p 격차 · {lg}"
         return {
-            "ko_h": ko_h, "ko_a": ko_a, "time": hhmm, "date_full": t_str.split(" ")[0],
+            "ko_h": ko_h, "ko_a": ko_a, "time": raw_t, "date_full": date_full,
             "logo_h": m.get("logo_h"), "logo_a": m.get("logo_a"),
-            "rec_h": m.get("league", ""), "rec_a": m.get("league", ""),
+            "rec_h": f"Elo {elo_obj.get('home', '-')}", "rec_a": f"Elo {elo_obj.get('away', '-')}",
             "shin_h": shin_h, "shin_a": shin_a, "mod_h": mod_h, "mod_a": mod_a,
-            "mid_line": f"예상 xG  {m.get('pred_xg_h', '-')} : {m.get('pred_xg_a', '-')}",
-            "m1_label": "기대득점 (xG)", "m1_val": f"{m.get('xg_h', '-')}  vs  {m.get('xg_a', '-')}",
-            "m2_label": "허용 xGA", "m2_val": f"{m.get('xga_h', '-')}  vs  {m.get('xga_a', '-')}",
-            "right_l1": f"직전 휴식 {m.get('rest_h', '-')}h vs {m.get('rest_a', '-')}h",
-            "right_l2": f"전방압박(PPDA) {m.get('ppda_h', '-')} vs {m.get('ppda_a', '-')}",
-            "alert": f"▲ 변수 체크 · AI-시장 {gap}%p 격차 · {m.get('league', '')}",
-            "point": f"시장 승률과 딕슨-콜스 AI 모델의 {gap}%p 시각 차 및 전방 압박 상성 주목",
-            "tag": f"AI 격차 {gap}%p!" if gap >= 6.0 else m.get("league", "핵심 매치"),
+            "mid_line": f"예상 xG  {exp_xg.get('home', '-')} : {exp_xg.get('away', '-')}",
+            "m1_label": "기대득점 (xG)", "m1_val": f"{avg_xg.get('home', '-')}  vs  {avg_xg.get('away', '-')}",
+            "m2_label": "허용 xGA", "m2_val": f"{xga_obj.get('home', '-')}  vs  {xga_obj.get('away', '-')}",
+            "right_l1": f"직전 휴식 {rest_obj.get('home_hours', '-')}h vs {rest_obj.get('away_hours', '-')}h",
+            "right_l2": f"역습 노출 {ce_h} / {ce_a} · 2.5오버 {over25}%",
+            "alert": alert_txt,
+            "point": f"시장 승률과 딕슨-콜스 AI 모델의 {gap}%p 격차 · PPDA({ppda_obj.get('home', '-')}/{ppda_obj.get('away', '-')}) 상성 주목",
+            "tag": f"AI 격차 {gap}%p!" if gap >= 6.0 else lg,
             "hot": gap >= 6.0,
             "script": (
                 f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}의 경기입니다. "
-                f"시장 기대 승률은 홈 {tts_clean(ko_h)} {shin_h:.1f}퍼센트, 원정 {tts_clean(ko_a)} {shin_a:.1f}퍼센트이며, "
-                f"AI 딕슨 콜스 모델은 홈 {mod_h:.1f}퍼센트, 원정 {mod_a:.1f}퍼센트로 계산했습니다. "
-                f"예상 기대득점과 전방 압박 강도, 휴식 시간 차이가 승부를 가를 전망입니다."
+                f"시장 기대 승률은 홈 {tts_clean(ko_h)} {shin_h:.1f}퍼센트, 무승부 {shin_d:.1f}퍼센트, 원정 {tts_clean(ko_a)} {shin_a:.1f}퍼센트이며, "
+                f"AI 딕슨 콜스 모델은 홈 {mod_h:.1f}퍼센트, 무승부 {mod_d:.1f}퍼센트, 원정 {mod_a:.1f}퍼센트로 분석했습니다. "
+                f"예상 기대득점은 {exp_xg.get('home', 0)} 대 {exp_xg.get('away', 0)}이며, 전방 압박과 역습 노출도가 핵심 관전 포인트입니다."
             ),
         }
 
