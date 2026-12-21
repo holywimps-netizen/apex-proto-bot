@@ -19,7 +19,9 @@ import datetime
 import json
 import os
 import subprocess
+import base64
 import urllib.request
+import wave
 from io import BytesIO
 
 from PIL import Image, ImageDraw, ImageFont
@@ -68,6 +70,36 @@ NBA_KO = {
     "Utah Jazz": "유타", "Washington Wizards": "워싱턴",
 }
 
+
+
+ORDINALS_KO = ["첫 번째", "두 번째", "세 번째", "네 번째", "다섯 번째", "여섯 번째", "일곱 번째"]
+
+def has_batchim(word):
+    if not word:
+        return False
+    ch = word.strip()[-1]
+    code = ord(ch)
+    if 0xAC00 <= code <= 0xD7A3:
+        return (code - 0xAC00) % 28 != 0
+    return False
+
+def wa_gwa(word):
+    return f"{word}과" if has_batchim(word) else f"{word}와"
+
+def tts_clean(text):
+    return (
+        text.replace("LA ", "엘에이 ")
+            .replace("LA레이커스", "엘에이 레이커스")
+            .replace("LA클리퍼스", "엘에이 클리퍼스")
+            .replace("NBA", "엔비에이")
+    )
+
+def format_date_ko(date_str):
+    try:
+        parts = date_str.split("-")
+        return f"{int(parts[1])}월 {int(parts[2])}일"
+    except Exception:
+        return date_str
 
 def find_korean_fonts():
     candidates_bold = [
@@ -204,9 +236,9 @@ def normalize_game(m, sport):
             "tag": f"AI 격차 {gap}%p!" if gap >= 6.0 else f"결장 {len(inj_h)+len(inj_a)}명 변수",
             "hot": gap >= 6.0,
             "script": (
-                f"{ko_h}와 {ko_a}의 맞대결입니다. "
-                f"시장 기대 승률은 {ko_h} {shin_h:.1f}퍼센트, AI 효율 모델은 {mod_h:.1f}퍼센트로 분석했습니다. "
-                f"일정은 {fat_str} 상태이며, 결장자는 홈 {len(inj_h)}명, 원정 {len(inj_a)}명입니다. "
+                f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}의 맞대결입니다. "
+                f"시장 기대 승률은 {tts_clean(ko_h)} {shin_h:.1f}퍼센트, AI 효율 모델은 {mod_h:.1f}퍼센트로 분석했습니다. "
+                f"일정은 {tts_clean(fat_str)} 상태이며, 결장자는 홈 {len(inj_h)}명, 원정 {len(inj_a)}명입니다. "
                 f"초반 수비 집중력과 외곽 슛 흐름이 핵심 관전 포인트입니다."
             ),
         }
@@ -233,8 +265,8 @@ def normalize_game(m, sport):
             "tag": f"AI 격차 {gap}%p!" if gap >= 6.0 else m.get("league", "핵심 매치"),
             "hot": gap >= 6.0,
             "script": (
-                f"{ko_h}와 {ko_a}의 경기입니다. "
-                f"시장 기대 승률은 홈 {ko_h} {shin_h:.1f}퍼센트, 원정 {ko_a} {shin_a:.1f}퍼센트이며, "
+                f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}의 경기입니다. "
+                f"시장 기대 승률은 홈 {tts_clean(ko_h)} {shin_h:.1f}퍼센트, 원정 {tts_clean(ko_a)} {shin_a:.1f}퍼센트이며, "
                 f"AI 딕슨 콜스 모델은 홈 {mod_h:.1f}퍼센트, 원정 {mod_a:.1f}퍼센트로 계산했습니다. "
                 f"예상 기대득점과 전방 압박 강도, 휴식 시간 차이가 승부를 가를 전망입니다."
             ),
@@ -375,6 +407,18 @@ def render_all_graphics(games, sport, out_dir, slide_dir, logo_dir):
     draw_text_center(draw, 960, 102, "APEXJUDGE · 경기판단 챌린지", fnt(36), (255, 255, 255))
     draw_text_center(draw, 960, 210, "데이터로 스포츠를 읽는 가장 빠른 방법", fnt(66), NAVY)
     draw_text_center(draw, 960, 312, f"전체 {metric_cnt} 지표 & 경기 직전 실시간 결장 브리핑 무료 공개", fnt(36), SLATE)
+    cards = [
+        (f"{metric_cnt} AI 퀀트 지표", "시장 승률 vs AI 모델\n100% 무료 실시간 갱신"),
+        ("6축 변수 경보", "일정 피로 · 결장 변수\n이변 가능성 한눈에 체크"),
+        ("100% 무료 · 순수 데이터", "금전 거래·사행성 무관\n순수 스포츠 데이터 연구소"),
+    ]
+    for ci, (ct, cdesc) in enumerate(cards):
+        cx1 = 96 + ci * 590
+        draw_rounded(draw, [cx1, 412, cx1 + 548, 682], 24, CARD, outline=BORDER, width=2)
+        draw_text_center(draw, cx1 + 274, 456, ct, fnt(40), accent if ci == 0 else (BLUE if ci == 1 else EMERALD))
+        for li, ln in enumerate(cdesc.split("\n")):
+            draw_text_center(draw, cx1 + 274, 536 + li * 56, ln, fnt(32), NAVY)
+
     draw_rounded(draw, [320, 748, 1600, 916], 26, NAVY)
     draw_text_center(draw, 960, 774, "고정 댓글 링크 바로가기  →  apexjudge.com", fnt(52), (255, 255, 255))
     draw_text_center(draw, 960, 850, "금전 거래·사행성 무관 · 100% 무료 순수 스포츠 데이터 분석 사이트", fnt(30), (253, 186, 116))
@@ -418,7 +462,56 @@ def render_all_graphics(games, sport, out_dir, slide_dir, logo_dir):
     return date_label, thumb_path
 
 
-async def synth_tts(text, out_mp3, voice="ko-KR-InJoonNeural", rate="+4%"):
+def _synth_gemini_tts(text, out_mp3, api_key, voice_name="Charon"):
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key={api_key}"
+    payload = {
+        "contents": [{
+            "parts": [{
+                "text": "차분하고 신뢰감 있는 한국어 스포츠 데이터 아나운서 톤으로 또렷하게 읽어주세요: " + text
+            }]
+        }],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "voiceConfig": {
+                    "prebuiltVoiceConfig": {"voiceName": voice_name}
+                }
+            }
+        }
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "User-Agent": UA},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        res = json.loads(resp.read().decode("utf-8"))
+    parts = res["candidates"][0]["content"]["parts"]
+    audio_b64 = next(p["inlineData"]["data"] for p in parts if "inlineData" in p)
+    pcm_bytes = base64.b64decode(audio_b64)
+    tmp_wav = out_mp3 + ".wav"
+    with wave.open(tmp_wav, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(24000)
+        wf.writeframes(pcm_bytes)
+    subprocess.run([
+        "ffmpeg", "-y", "-loglevel", "error", "-i", tmp_wav,
+        "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+        "-c:a", "libmp3lame", "-b:a", "192k", "-ar", "44100", "-ac", "2", out_mp3
+    ], check=True)
+    os.remove(tmp_wav)
+
+
+async def synth_tts(text, out_mp3, voice="ko-KR-HyunsuMultilingualNeural", rate="+2%"):
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if api_key:
+        try:
+            _synth_gemini_tts(text, out_mp3, api_key, voice_name="Charon")
+            return
+        except Exception as e:
+            print(f"[Gemini TTS fallback -> edge-tts] {e}")
     if edge_tts is None:
         raise RuntimeError("edge-tts가 설치되지 않았습니다. `pip install edge-tts` 후 다시 실행하세요.")
     comm = edge_tts.Communicate(text, voice=voice, rate=rate)
@@ -459,12 +552,12 @@ async def build_video(sport, max_games, out_root):
     segments = []
     if has_dev_intro:
         segments.append(("slide_00_dev.png", dev_intro_path, None))
-        intro_tts = f"{date_label} 펼쳐질 {sport_kr} 주요 {len(games)}경기를 {metric_cnt} AI 퀀트 지표와 6축 변수 경보로 바로 짚어드리겠습니다."
+        intro_tts = f"{format_date_ko(date_label)} 펼쳐질 {tts_clean(sport_kr)} 주요 {len(games)}경기를 {metric_cnt} AI 퀀트 지표와 6축 변수 경보로 바로 짚어드리겠습니다."
     else:
-        intro_tts = f"안녕하세요, 데이터로 스포츠를 읽는 경기판단 챌린지입니다. {date_label} 펼쳐질 {sport_kr} 주요 {len(games)}경기를 {metric_cnt} AI 퀀트 지표와 6축 변수 경보로 빠르게 짚어드립니다."
+        intro_tts = f"안녕하세요, 데이터로 스포츠를 읽는 경기판단 챌린지입니다. {format_date_ko(date_label)} 펼쳐질 {tts_clean(sport_kr)} 주요 {len(games)}경기를 {metric_cnt} AI 퀀트 지표와 6축 변수 경보로 빠르게 짚어드립니다."
     segments.append(("slide_00_intro.png", "seg_00.mp3", intro_tts))
     for i, g in enumerate(games):
-        segments.append((f"slide_{i+1:02d}.png", f"seg_{i+1:02d}.mp3", f"{i+1}번째 경기, " + g["script"]))
+        segments.append((f"slide_{i+1:02d}.png", f"seg_{i+1:02d}.mp3", f"{ORDINALS_KO[i] if i < len(ORDINALS_KO) else str(i+1) + '번째'} 경기, " + g["script"]))
     segments.append((
         "slide_99_outro.png", "seg_99.mp3",
         "오늘 분석한 경기의 전체 AI 퀀트 지표와 실시간 결장 브리핑은 경기판단 챌린지 웹사이트에서 확인하실 수 있습니다. 경기판단 챌린지는 금전 거래나 사행성과 전혀 무관한, 백 퍼센트 무료 순수 AI 스포츠 데이터 분석 사이트입니다. 고정 댓글 링크에서 직접 확인해 보세요. 감사합니다."
