@@ -16,10 +16,10 @@ on:
         required: false
         default: "5"
   schedule:
-    # 매주 화요일 오전 07:00 KST (월요일 22:00 UTC) -> NBA 자동 생성
-    - cron: "0 22 * * 1"
-    # 매주 토요일 오전 07:00 KST (금요일 22:00 UTC) -> 유럽 축구 자동 생성
-    - cron: "0 22 * * 5"
+    # 매주 월요일 오후 3:00 KST (월요일 06:00 UTC) -> 화요일 오전 NBA 자동 생성
+    - cron: "0 6 * * 1"
+    # 매주 토요일 오전 10:30 KST (토요일 01:30 UTC) -> 주말 유럽 축구 자동 생성
+    - cron: "30 1 * * 6"
 
 jobs:
   build-youtube-package:
@@ -50,7 +50,7 @@ jobs:
             echo "max_games=${{ github.event.inputs.max_games }}" >> $GITHUB_OUTPUT
           else
             DOW=$(date -u +%u)
-            if [ "$DOW" = "5" ]; then
+            if [ "$DOW" = "6" ]; then
               echo "sport=soccer" >> $GITHUB_OUTPUT
             else
               echo "sport=nba" >> $GITHUB_OUTPUT
