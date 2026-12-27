@@ -20,7 +20,7 @@ import urllib.request
 from datetime import datetime, timezone, timedelta
 from io import BytesIO
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 KST = timezone(timedelta(hours=9))
 
@@ -1010,6 +1010,11 @@ def normalize_game(m, sport, idx=0, used_closers=None):
         "risk_chips": risk_chips[:3],
         "gap": gap, "fav_name": fav_name, "fav_shin": fav_shin, "fav_mod": fav_mod, "fav_diff": fav_diff,
         "r5_story_short": r5_story_short,
+        "has_r5": has_r5,
+        "r5_pts_h": pts_h, "r5_xpts_h": xpts_h, "r5_diff_h": diff_h,
+        "r5_pts_a": pts_a, "r5_xpts_a": xpts_a, "r5_diff_a": diff_a,
+        "r5_sot_h": sot_h, "r5_sota_h": sota_h, "r5_sot_a": sot_a, "r5_sota_a": sota_a,
+        "r5_xg_h": xg5_h, "r5_xga_h": xga5_h, "r5_xg_a": xg5_a, "r5_xga_a": xga5_a,
         "story_priority": priority,
         "story_type": story_type,
         "script": f"{s1} {s2} {s3} {s4} {s5}",
@@ -1053,92 +1058,319 @@ def generate_curiosity_titles(games, sport, date_label):
     return thumb_hook, title_main, [alt1, alt2]
 
 
+def _short_team(name):
+    """썸네일 초대형 카피용 간결한 팀명"""
+    mp = {
+        "맨체스터 Utd": "맨유", "맨체스터 유나이티드": "맨유",
+        "맨체스터 시티": "맨시티", "크리스탈 팰리스": "팰리스",
+        "코번트리 시티": "코번트리", "토트넘 홋스퍼": "토트넘",
+        "레알 마드리드": "레알", "바르셀로나": "바르샤",
+        "아틀레티코 마드리드": "ATM", "바이에른 뮌헨": "바이에른",
+        "보루시아 도르트문트": "도르트문트", "파리 생제르맹": "PSG",
+        "골든스테이트": "GSW", "로스앤젤레스 레이커스": "레이커스",
+        "LA 레이커스": "레이커스", "LA 클리퍼스": "클리퍼스",
+    }
+    return mp.get(name, name)
+
+
+def _draw_center_mid_shadow(draw, cx, cy, text, font, fill, shadow=(0, 0, 0, 210), offset=(3, 4)):
+    bb = draw.textbbox((0, 0), text, font=font)
+    tw, th = bb[2] - bb[0], bb[3] - bb[1]
+    x = int(cx - tw / 2)
+    y = int(cy - th / 2 - bb[1])
+    if shadow and shadow[3] > 0:
+        draw.text((x + offset[0], y + offset[1]), text, font=font, fill=shadow)
+    draw.text((x, y), text, font=font, fill=fill)
+
+
+def _build_poster_spec(games, sport, date_label):
+    """안 A (핵심 1경기 + 초대형 숫자 반전) 포스터용 동적 카피·수치·색상 자동 추출"""
+    top = max(games, key=lambda g: g.get("story_priority", 0))
+    n = len(games)
+    md = date_label[5:].replace("-", "/")
+    lg_label = top.get("league", "유럽 축구") if sport == "soccer" else "NBA"
+    top_pill = f"{md} {lg_label} 핵심 {n}경기"
+
+    match_strs = [f"{_short_team(g['ko_h'])} vs {_short_team(g['ko_a'])}" for g in games[:3]]
+    ticker = "   ·   ".join(match_strs)
+    if n > 3:
+        ticker += f"   외 {n - 3}경기"
+
+    if sport == "soccer":
+        dh = float(top.get("r5_diff_h") or 0.0)
+        da = float(top.get("r5_diff_a") or 0.0)
+        has_r5 = bool(top.get("has_r5"))
+
+        if has_r5 and (dh <= -1.5 or da <= -1.5):
+            is_h = dh <= da
+            t_name = _short_team(top["ko_h"] if is_h else top["ko_a"])
+            pts = float(top["r5_pts_h"] if is_h else top["r5_pts_a"])
+            xpts = float(top["r5_xpts_h"] if is_h else top["r5_xpts_a"])
+            sot = float(top["r5_sot_h"] if is_h else top["r5_sot_a"])
+            diff = abs(pts - xpts)
+            return {
+                "top_pill": top_pill, "ticker": ticker, "n": n,
+                "head_w": f"{t_name}, ", "head_y": f"승점 {pts:.0f}점의 착시?",
+                "l_label": "최근 5경기 실제 승점", "l_val": f"{pts:.0f}점", "l_sub": "순위표만 보면 최악의 부진",
+                "r_label": "AI 기대승점 (xPTS)", "r_val": f"{xpts:.1f}점", "r_sub": f"유효슈팅 {sot:.1f}개 · 경기력 최상",
+                "mid_top": f"격차 {diff:.1f}점!", "mid_bot": "오늘 반등?",
+                "l_theme": "crimson", "r_theme": "emerald",
+            }
+        elif has_r5 and (dh >= 1.5 or da >= 1.5):
+            is_h = dh >= da
+            t_name = _short_team(top["ko_h"] if is_h else top["ko_a"])
+            pts = float(top["r5_pts_h"] if is_h else top["r5_pts_a"])
+            xpts = float(top["r5_xpts_h"] if is_h else top["r5_xpts_a"])
+            sota = float(top["r5_sota_h"] if is_h else top["r5_sota_a"])
+            diff = abs(pts - xpts)
+            return {
+                "top_pill": top_pill, "ticker": ticker, "n": n,
+                "head_w": f"{t_name}, ", "head_y": f"승점 {pts:.0f}점의 거품?",
+                "l_label": "최근 5경기 실제 승점", "l_val": f"{pts:.0f}점", "l_sub": "결과는 잘 나왔지만...",
+                "r_label": "AI 기대승점 (xPTS)", "r_val": f"{xpts:.1f}점", "r_sub": f"유효슈팅 허용 {sota:.1f}개 경고",
+                "mid_top": f"거품 +{diff:.1f}점!", "mid_bot": "진짜 실력은?",
+                "l_theme": "blue", "r_theme": "crimson",
+            }
+        elif has_r5:
+            sh = float(top.get("r5_sot_h") or 0.0)
+            sa = float(top.get("r5_sot_a") or 0.0)
+            xgh = float(top.get("r5_xg_h") or 0.0)
+            xga = float(top.get("r5_xg_a") or 0.0)
+            nh, na = _short_team(top["ko_h"]), _short_team(top["ko_a"])
+            dom = nh if sh >= sa else na
+            return {
+                "top_pill": top_pill, "ticker": ticker, "n": n,
+                "head_w": f"{nh} vs {na}, ", "head_y": "최근 5G 완전 격차!",
+                "l_label": f"{nh} 5G 유효슈팅", "l_val": f"{sh:.1f}개", "l_sub": f"최근 5G 기대득점 {xgh:.2f}골",
+                "r_label": f"{na} 5G 유효슈팅", "r_val": f"{sa:.1f}개", "r_sub": f"최근 5G 기대득점 {xga:.2f}골",
+                "mid_top": f"차이 {abs(sh - sa):.1f}개!", "mid_bot": f"{dom} 우세?",
+                "l_theme": "blue", "r_theme": "emerald",
+            }
+        else:
+            fn = _short_team(top["fav_name"])
+            return {
+                "top_pill": top_pill, "ticker": ticker, "n": n,
+                "head_w": f"{fn} {top['fav_shin']:.0f}%? ", "head_y": "AI 생각은 달랐다!",
+                "l_label": "시장 기대 승률", "l_val": f"{top['fav_shin']:.0f}%", "l_sub": f"{fn} 일방적 기대",
+                "r_label": "AI 모델 승률", "r_val": f"{top['fav_mod']:.0f}%", "r_sub": "18대 지표 정밀 보정",
+                "mid_top": f"{top['gap']:.1f}%p 차!", "mid_bot": "반전 변수?",
+                "l_theme": "blue", "r_theme": "emerald",
+            }
+    else:
+        fn = _short_team(top["fav_name"])
+        nh, na = _short_team(top["ko_h"]), _short_team(top["ko_a"])
+        if top.get("gap", 0) >= 5.0:
+            return {
+                "top_pill": top_pill, "ticker": ticker, "n": n,
+                "head_w": f"{fn} {top['fav_shin']:.0f}%? ", "head_y": "AI는 다르게 봤다!",
+                "l_label": "시장 기대 승률", "l_val": f"{top['fav_shin']:.0f}%", "l_sub": f"{nh} vs {na}",
+                "r_label": "AI 모델 승률", "r_val": f"{top['fav_mod']:.0f}%", "r_sub": "18대 지표 · 30팀 순위 반영",
+                "mid_top": f"{top['gap']:.1f}%p 차!", "mid_bot": "이변 경고?",
+                "l_theme": "blue", "r_theme": "amber",
+            }
+        else:
+            return {
+                "top_pill": top_pill, "ticker": ticker, "n": n,
+                "head_w": f"{nh} vs {na}, ", "head_y": "오늘 최고 빅매치!",
+                "l_label": f"{nh} AI 승률", "l_val": f"{top['mod_h']:.0f}%", "l_sub": top.get("rec_h", "홈 경기"),
+                "r_label": f"{na} AI 승률", "r_val": f"{top['mod_a']:.0f}%", "r_sub": top.get("rec_a", "원정 경기"),
+                "mid_top": "30팀 순위", "mid_bot": "승부처는?",
+                "l_theme": "emerald", "r_theme": "amber",
+            }
+
+
 def render_thumbnail_v2(games, sport, date_label, thumb_hook, out_path, logo_dir):
-    """고대비 다크 스포츠 방송 스타일 썸네일 (1~5경기 반응형 자동 꽉 참!)"""
+    """안 A: 고클릭률 '핵심 1경기 + 초대형 숫자 반전' 포스터형 유튜브 썸네일 (100% 자동 생성)"""
     W, H = 1280, 720
+    is_nba = (sport == "nba")
+    accent = (249, 115, 22, 255) if is_nba else (56, 189, 248, 255)
+    pill_bg = (234, 88, 12, 255) if is_nba else (29, 78, 216, 255)
+    spec = _build_poster_spec(games, sport, date_label)
+
+    THEMES = {
+        "crimson": {
+            "glow": (239, 68, 68), "card_bg": (38, 18, 28, 234), "border": (248, 113, 113, 220),
+            "hdr_bg": (127, 29, 29, 225), "hdr_fg": (254, 226, 226, 255),
+            "val_fg": (255, 255, 255, 255), "sub_fg": (252, 165, 165, 255),
+        },
+        "emerald": {
+            "glow": (16, 185, 129), "card_bg": (12, 42, 38, 238), "border": (52, 211, 153, 235),
+            "hdr_bg": (6, 95, 70, 230), "hdr_fg": (209, 250, 229, 255),
+            "val_fg": (110, 231, 183, 255), "sub_fg": (236, 253, 245, 255),
+        },
+        "blue": {
+            "glow": (59, 130, 246), "card_bg": (15, 29, 58, 236), "border": (96, 165, 250, 225),
+            "hdr_bg": (30, 64, 175, 230), "hdr_fg": (219, 234, 254, 255),
+            "val_fg": (255, 255, 255, 255), "sub_fg": (191, 219, 254, 255),
+        },
+        "amber": {
+            "glow": (245, 158, 11), "card_bg": (44, 28, 14, 236), "border": (251, 191, 36, 230),
+            "hdr_bg": (146, 64, 14, 230), "hdr_fg": (254, 243, 199, 255),
+            "val_fg": (253, 224, 71, 255), "sub_fg": (254, 243, 199, 255),
+        },
+    }
+    lt = THEMES[spec["l_theme"]]
+    rt = THEMES[spec["r_theme"]]
+
+    base = Image.new("RGBA", (W, H), (7, 11, 22, 255))
+    px = base.load()
+    for y in range(H):
+        t = y / H
+        r, g, b = int(7 + 10 * t), int(11 + 15 * t), int(24 + 26 * t)
+        for x in range(W):
+            px[x, y] = (r, g, b, 255)
+
+    glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    for rad, a in [(340, 22), (235, 34), (145, 42)]:
+        gd.ellipse((300 - rad, 420 - rad, 300 + rad, 420 + rad), fill=(*lt["glow"], a))
+        gd.ellipse((980 - rad, 420 - rad, 980 + rad, 420 + rad), fill=(*rt["glow"], a))
+    for rad, a in [(420, 14), (250, 18)]:
+        gd.ellipse((640 - rad, 165 - rad // 2, 640 + rad, 165 + rad // 2), fill=(250, 204, 21, a))
+    glow = glow.filter(ImageFilter.GaussianBlur(55))
+    img = Image.alpha_composite(base, glow)
+
+    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    for x in range(-H, W, 72):
+        od.line([(x, H), (x + H // 2, 0)], fill=(255, 255, 255, 9), width=2)
+    img = Image.alpha_composite(img, overlay)
+    d = ImageDraw.Draw(img)
+
+    d.rectangle((0, 0, W, 10), fill=accent)
+    draw_rounded(d, (40, 26, 376, 76), 12, pill_bg)
+    tp_fn, _ = fit_font(d, spec["top_pill"], 312, 27, min_sz=20, bold=True)
+    _draw_center_mid_shadow(d, 208, 51, spec["top_pill"], tp_fn, (255, 255, 255, 255), offset=(2, 2))
+
+    draw_rounded(d, (W - 280, 26, W - 40, 76), 12, (22, 34, 62, 225), outline=(71, 85, 105, 255), width=2)
+    _draw_center_mid_shadow(d, W - 160, 51, "경기판단 챌린지", fnt(25, True), (203, 213, 225, 255), offset=(1, 1))
+
+    full_head = spec["head_w"] + spec["head_y"]
+    f_head, tot_w = fit_font(d, full_head, W - 80, 88, min_sz=54, bold=True)
+    w1 = d.textbbox((0, 0), spec["head_w"], font=f_head)[2]
+    hx = (W - tot_w) // 2
+    hy = 104
+    d.text((hx + 5, hy + 6), spec["head_w"], font=f_head, fill=(0, 0, 0, 220))
+    d.text((hx, hy), spec["head_w"], font=f_head, fill=(255, 255, 255, 255))
+    d.text((hx + w1 + 5, hy + 6), spec["head_y"], font=f_head, fill=(0, 0, 0, 220))
+    d.text((hx + w1, hy), spec["head_y"], font=f_head, fill=(250, 204, 21, 255))
+
+    lx0, ly0, lx1, ly1 = 44, 240, 544, 588
+    rx0, ry0, rx1, ry1 = 736, 240, 1236, 588
+
+    draw_rounded(d, (lx0, ly0, lx1, ly1), 28, lt["card_bg"], outline=lt["border"], width=3)
+    draw_rounded(d, (lx0 + 24, ly0 + 22, lx1 - 24, ly0 + 72), 14, lt["hdr_bg"])
+    ll_fn, _ = fit_font(d, spec["l_label"], (lx1 - lx0) - 72, 29, min_sz=21, bold=True)
+    _draw_center_mid_shadow(d, (lx0 + lx1) // 2, ly0 + 47, spec["l_label"], ll_fn, lt["hdr_fg"], offset=(2, 2))
+    lv_fn, _ = fit_font(d, spec["l_val"], (lx1 - lx0) - 48, 138, min_sz=82, bold=True)
+    _draw_center_mid_shadow(d, (lx0 + lx1) // 2, ly0 + 186, spec["l_val"], lv_fn, lt["val_fg"], offset=(6, 7))
+    ls_fn, _ = fit_font(d, spec["l_sub"], (lx1 - lx0) - 44, 27, min_sz=20, bold=True)
+    _draw_center_mid_shadow(d, (lx0 + lx1) // 2, ly0 + 306, spec["l_sub"], ls_fn, lt["sub_fg"], offset=(2, 2))
+
+    draw_rounded(d, (rx0, ry0, rx1, ry1), 28, rt["card_bg"], outline=rt["border"], width=4)
+    draw_rounded(d, (rx0 + 24, ry0 + 22, rx1 - 24, ry0 + 72), 14, rt["hdr_bg"])
+    rl_fn, _ = fit_font(d, spec["r_label"], (rx1 - rx0) - 72, 29, min_sz=21, bold=True)
+    _draw_center_mid_shadow(d, (rx0 + rx1) // 2, ry0 + 47, spec["r_label"], rl_fn, rt["hdr_fg"], offset=(2, 2))
+    rv_fn, _ = fit_font(d, spec["r_val"], (rx1 - rx0) - 48, 138, min_sz=82, bold=True)
+    _draw_center_mid_shadow(d, (rx0 + rx1) // 2, ry0 + 186, spec["r_val"], rv_fn, rt["val_fg"], offset=(6, 7))
+    rs_fn, _ = fit_font(d, spec["r_sub"], (rx1 - rx0) - 44, 27, min_sz=20, bold=True)
+    _draw_center_mid_shadow(d, (rx0 + rx1) // 2, ry0 + 306, spec["r_sub"], rs_fn, rt["sub_fg"], offset=(2, 2))
+
+    cx, cy = W // 2, 414
+    arrow_pts = [
+        (586, cy - 32), (642, cy - 32), (642, cy - 58),
+        (700, cy),
+        (642, cy + 58), (642, cy + 32), (586, cy + 32),
+    ]
+    d.polygon([(x + 4, y + 5) for x, y in arrow_pts], fill=(0, 0, 0, 195))
+    d.polygon(arrow_pts, fill=(250, 204, 21, 255))
+
+    draw_rounded(d, (554, 270, 726, 324), 16, (250, 204, 21, 255))
+    mt_fn, _ = fit_font(d, spec["mid_top"], 154, 26, min_sz=19, bold=True)
+    _draw_center_mid_shadow(d, cx, 297, spec["mid_top"], mt_fn, (15, 23, 42, 255), shadow=(0, 0, 0, 0), offset=(0, 0))
+
+    draw_rounded(d, (558, 502, 722, 554), 16, (15, 23, 42, 242), outline=(250, 204, 21, 255), width=3)
+    mb_fn, _ = fit_font(d, spec["mid_bot"], 148, 25, min_sz=19, bold=True)
+    _draw_center_mid_shadow(d, cx, 528, spec["mid_bot"], mb_fn, (250, 204, 21, 255), offset=(1, 1))
+
+    d.rectangle((0, 626, W, H), fill=(7, 11, 22, 248))
+    d.line([(0, 626), (W, 626)], fill=(51, 65, 85, 255), width=2)
+    draw_rounded(d, (40, 646, 254, 698), 12, (250, 204, 21, 255))
+    _draw_center_mid_shadow(d, 147, 672, f"오늘 {spec['n']}경기 분석", fnt(25, True), (15, 23, 42, 255), shadow=(0, 0, 0, 0), offset=(0, 0))
+
+    tk_fn, _ = fit_font(d, spec["ticker"], W - 316, 29, min_sz=21, bold=True)
+    tbb = d.textbbox((0, 0), spec["ticker"], font=tk_fn)
+    d.text((278, int(672 - (tbb[3] - tbb[1]) / 2 - tbb[1])), spec["ticker"], font=tk_fn, fill=(241, 245, 249, 255))
+
+    img.convert("RGB").save(out_path, "PNG")
+
+
+def render_intro_overview_slide(games, sport, date_label, thumb_hook, out_path, logo_dir):
+    """영상 본편 인트로용 '오늘의 핵심 대진 한눈에 보기' 슬라이드 (1920x1080)"""
+    W, H = 1920, 1080
     is_nba = (sport == "nba")
     accent = ORANGE if is_nba else BLUE
     accent_deep = ORANGE_DEEP if is_nba else BLUE_DEEP
 
     img = make_gradient_bg(W, H, (8, 14, 29), (18, 29, 54))
     draw = ImageDraw.Draw(img)
-
-    # 상단 포인트 컬러 바 + 헤더
-    draw.rectangle((0, 0, W, 10), fill=accent)
-    draw_rounded(draw, (36, 28, 186, 82), 14, accent_deep)
-    draw_text_center(draw, 111, 38, date_label[5:], fnt(30, True), WHITE)
+    draw.rectangle((0, 0, W, 12), fill=accent)
+    draw_rounded(draw, (54, 42, 278, 122), 18, accent_deep)
+    draw_text_center(draw, 166, 58, date_label[5:], fnt(42, True), WHITE)
 
     sport_tag = "NBA 18대 지표 · 30팀 순위" if is_nba else "유럽 축구 · 최근 5G 실전 폼"
-    draw.text((206, 36), sport_tag, font=fnt(28, True), fill=accent)
-    draw_text_right(draw, W - 36, 38, "경기판단 챌린지", fnt(26, True), MUTED)
+    draw.text((308, 56), sport_tag, font=fnt(40, True), fill=accent)
+    draw_text_right(draw, W - 54, 58, "경기판단 챌린지", fnt(36, True), MUTED)
 
-    # 메인 호기심 훅 타이틀 (크고 강렬한 옐로)
-    hook_font = fnt(46, True)
-    bb = draw.textbbox((0, 0), thumb_hook, font=hook_font)
-    if (bb[2] - bb[0]) > W - 80:
-        hook_font = fnt(38, True)
-    draw.text((38, 100), thumb_hook, font=hook_font, fill=YELLOW)
+    hf, _ = fit_font(draw, thumb_hook, W - 110, 62, min_sz=42, bold=True)
+    draw.text((54, 152), thumb_hook, font=hf, fill=YELLOW)
 
-    # 경기 카드 반응형 영역 (y=176 ~ y=646 -> 총 470px를 경기 수에 딱 맞게 배분!)
     n = max(1, len(games))
-    area_top, area_bot = 178, 646
+    area_top, area_bot = 266, 968
     area_h = area_bot - area_top
-    gap = 18 if n <= 3 else 12
-    card_h = int((area_h - gap * (n - 1)) / n)
-    card_h = min(card_h, 152)
+    gap = 26 if n <= 3 else 18
+    card_h = min(int((area_h - gap * (n - 1)) / n), 220)
     total_h = card_h * n + gap * (n - 1)
     start_y = area_top + int((area_h - total_h) / 2)
 
-    team_fs = 38 if n <= 3 else (32 if n == 4 else 28)
-    time_fs = 26 if n <= 3 else 22
-    tag_fs = 24 if n <= 3 else 20
-    logo_sz = 56 if n <= 3 else 42
+    team_fs = 54 if n <= 3 else (46 if n == 4 else 40)
+    time_fs = 36 if n <= 3 else 30
+    tag_fs = 34 if n <= 3 else 28
+    logo_sz = 82 if n <= 3 else 62
 
     for i, g in enumerate(games):
         y0 = start_y + i * (card_h + gap)
         y1 = y0 + card_h
         cy = int((y0 + y1) / 2)
-        draw_rounded(draw, (36, y0, W - 36, y1), 18, CARD_DARK, outline=CARD_BORDER, width=2)
-        # 왼쪽 컬러 액센트 띠
-        draw_rounded(draw, (36, y0, 48, y1), 6, accent)
+        draw_rounded(draw, (54, y0, W - 54, y1), 24, CARD_DARK, outline=CARD_BORDER, width=2)
+        draw_rounded(draw, (54, y0, 72, y1), 8, accent)
 
-        # 시간 배지
-        draw_rounded(draw, (64, cy - 24, 178, cy + 24), 10, (14, 23, 42), outline=accent, width=2)
-        draw_text_center(draw, 121, cy - int(time_fs * 0.65), g["time"], fnt(time_fs, True), accent)
+        draw_rounded(draw, (96, cy - 34, 266, cy + 34), 14, (14, 23, 42), outline=accent, width=2)
+        draw_text_center(draw, 181, cy - int(time_fs * 0.65), g["time"], fnt(time_fs, True), accent)
 
-        # 로고 + 팀명 VS 팀명
         lh = get_logo(g.get("logo_h"), logo_dir, f"{sport}_h_{g['ko_h']}")
         la = get_logo(g.get("logo_a"), logo_dir, f"{sport}_a_{g['ko_a']}")
         if lh:
-            paste_logo(img, lh, 224, cy, logo_sz)
-        tx_h = 264 if lh else 204
-        draw.text((tx_h, cy - int(team_fs * 0.68)), g["ko_h"], font=fnt(team_fs, True), fill=WHITE)
+            paste_logo(img, lh, 336, cy, logo_sz)
+        draw.text((396 if lh else 306, cy - int(team_fs * 0.68)), g["ko_h"], font=fnt(team_fs, True), fill=WHITE)
 
-        draw_rounded(draw, (515, cy - 20, 577, cy + 20), 10, accent_deep)
-        draw_text_center(draw, 546, cy - 15, "VS", fnt(22, True), WHITE)
+        draw_rounded(draw, (774, cy - 30, 868, cy + 30), 14, accent_deep)
+        draw_text_center(draw, 821, cy - 22, "VS", fnt(32, True), WHITE)
 
         if la:
-            paste_logo(img, la, 622, cy, logo_sz)
-        tx_a = 662 if la else 602
-        draw.text((tx_a, cy - int(team_fs * 0.68)), g["ko_a"], font=fnt(team_fs, True), fill=WHITE)
+            paste_logo(img, la, 936, cy, logo_sz)
+        draw.text((996 if la else 906, cy - int(team_fs * 0.68)), g["ko_a"], font=fnt(team_fs, True), fill=WHITE)
 
-        # 오른쪽 강렬한 핵심 훅 태그
         t_txt = g["thumb_tag"]
-        tf = fnt(tag_fs, True)
-        tbb = draw.textbbox((0, 0), t_txt, font=tf)
-        pw = max(210, (tbb[2] - tbb[0]) + 36)
-        ph = 48 if n <= 3 else 40
-        px0 = W - 56 - pw
-        draw_rounded(draw, (px0, cy - ph // 2, W - 56, cy + ph // 2), 12, g["tag_bg"], outline=g.get("tag_border", g["tag_fg"]), width=2)
-        draw_text_center(draw, int((px0 + W - 56) / 2), cy - int(tag_fs * 0.65), t_txt, tf, g["tag_fg"])
+        tf, tw = fit_font(draw, t_txt, 430, tag_fs, min_sz=24, bold=True)
+        pw = max(310, tw + 52)
+        ph = 70 if n <= 3 else 58
+        px0 = W - 84 - pw
+        draw_rounded(draw, (px0, cy - ph // 2, W - 84, cy + ph // 2), 16, g["tag_bg"], outline=g.get("tag_border", g["tag_fg"]), width=2)
+        draw_text_center(draw, int((px0 + W - 84) / 2), cy - int(tag_fs * 0.65), t_txt, tf, g["tag_fg"])
 
-    # 하단 고정 바
-    draw.rectangle((0, H - 54, W, H), fill=(7, 11, 22))
-    draw_text_center(
-        draw, W // 2, H - 42,
-        "apexjudge.com  ·  18대 AI 퀀트 지표 & 6축 변수 경보 100% 무료 공개",
-        fnt(22, True), SUB_TXT,
-    )
+    draw.rectangle((0, H - 80, W, H), fill=(7, 11, 22))
+    draw_text_center(draw, W // 2, H - 62, "apexjudge.com  ·  18대 AI 퀀트 지표 & 6축 변수 경보 100% 무료 공개", fnt(32, True), SUB_TXT)
     img.save(out_path, "PNG")
 
 
@@ -1169,9 +1401,8 @@ def render_all_graphics(games, sport, out_dir, slide_dir, logo_dir, thumb_hook):
     # 1. 썸네일 + 인트로 슬라이드
     thumb_path = os.path.join(out_dir, f"apexjudge_{sport}_{date_label}_thumb.png")
     render_thumbnail_v2(games, sport, date_label, thumb_hook, thumb_path, logo_dir)
-    # 1920x1080 인트로 슬라이드도 썸네일을 선명하게 리사이즈해 일관성 극대화
-    intro_im = Image.open(thumb_path).resize((W, H), Image.LANCZOS)
-    intro_im.save(os.path.join(slide_dir, "slide_00_intro.png"))
+    # 1920x1080 인트로 슬라이드는 오늘 전체 대진 한눈에 보기 전용 레이아웃으로 렌더링
+    render_intro_overview_slide(games, sport, date_label, thumb_hook, os.path.join(slide_dir, "slide_00_intro.png"), logo_dir)
 
     # 2. 경기별 슬라이드 (모바일 고가독성 대형 폰트 + 최근 5G / 18대 지표 히어로 패널 중심!)
     for idx, g in enumerate(games):
