@@ -81,8 +81,31 @@ def has_batchim(word):
     return False
 
 
-def wa_gwa(word):
-    return f"{word}과" if has_batchim(word) else f"{word}와"
+def wa_gwa(w):
+    if not w:
+        return w
+    c = w[-1]
+    if "가" <= c <= "힣":
+        return w + ("과" if (ord(c) - 0xAC00) % 28 != 0 else "와")
+    return w + "와"
+
+
+def _has_jongseong(w):
+    if not w:
+        return False
+    c = w[-1]
+    if "가" <= c <= "힣":
+        return (ord(c) - 0xAC00) % 28 != 0
+    return False
+
+
+def eun_neun(w):
+    return w + ("은" if _has_jongseong(w) else "는")
+
+
+def i_ga(w):
+    return w + ("이" if _has_jongseong(w) else "가")
+
 
 
 def i_ga(word):
@@ -203,6 +226,20 @@ def draw_text_right(draw, rx, y, text, font, fill):
     draw.text((rx - (bb[2] - bb[0]), y), text, font=font, fill=fill)
 
 
+
+def fit_font(draw, text, max_w, start_sz, min_sz=18, bold=True):
+    """텍스트가 max_w를 절대 넘지 않도록 폰트 크기 자동 축소 (글자 겹침 원천 차단)"""
+    sz = start_sz
+    while sz >= min_sz:
+        fn = fnt(sz, bold)
+        bb = draw.textbbox((0, 0), text, font=fn)
+        if (bb[2] - bb[0]) <= max_w:
+            return fn, (bb[2] - bb[0])
+        sz -= 2
+    fn = fnt(min_sz, bold)
+    bb = draw.textbbox((0, 0), text, font=fn)
+    return fn, (bb[2] - bb[0])
+
 def draw_pill(draw, x, y, text, font, bg, fg, pad_x=16, pad_y=7, outline=None):
     bb = draw.textbbox((0, 0), text, font=font)
     tw, th = bb[2] - bb[0], bb[3] - bb[1]
@@ -300,7 +337,53 @@ def _safe_float(v, default=None):
         return default
 
 
-def normalize_game(m, sport, idx=0):
+
+def _extract_r5_side(r5, side):
+    """/api/soccer/matches의 recent_5g.home/away(sot_for, sot_against, xg, xga, pts, xpts) 및 raw 문자열 모두 안전 파싱"""
+    d = r5.get(side) if isinstance(r5, dict) else None
+    if isinstance(d, dict):
+        sot = _safe_float(d.get("sot_for") if d.get("sot_for") is not None else d.get("sot"))
+        sota = _safe_float(d.get("sot_against") if d.get("sot_against") is not None else d.get("sota"))
+        xg = _safe_float(d.get("xg"))
+        xga = _safe_float(d.get("xga"))
+        pts = _safe_float(d.get("pts"))
+        xpts = _safe_float(d.get("xpts"))
+        if any(v is not None for v in (sot, xg, pts)):
+            return {
+                "sot": sot, "sota": sota,
+                "xg": xg, "xga": xga,
+                "pts": pts, "xpts": xpts,
+                "status": d.get("status"),
+            }
+    raw = r5.get("raw") if isinstance(r5, dict) else None
+    if isinstance(raw, str) and "|" in raw:
+        try:
+            part = raw.split("|")[0 if side == "home" else 1].strip()
+            vals = [_safe_float(x) for x in part.split("/")]
+            if len(vals) >= 6 and any(v is not None for v in vals[:3]):
+                return {
+                    "sot": vals[0], "sota": vals[1],
+                    "xg": vals[2], "xga": vals[3],
+                    "pts": vals[4], "xpts": vals[5],
+                    "status": None,
+                }
+        except Exception:
+            pass
+    return None
+
+
+def _pick_unique_closer(candidates, used_closers):
+    """같은 영상 내 경기별 마무리 멘트 중복 0% 보장"""
+    if used_closers is None:
+        return candidates[0][1]
+    for key, text in candidates:
+        if key not in used_closers:
+            used_closers.add(key)
+            return text
+    return candidates[0][1]
+
+
+def normalize_game(m, sport, idx=0, used_closers=None):
     t_str = str(m.get("time", ""))
     hhmm = t_str.split(" ")[-1] if " " in t_str else t_str[:5]
 
@@ -367,29 +450,65 @@ def normalize_game(m, sport, idx=0):
             tag_bg, tag_fg = BLUE_BG, BLUE
             priority = 50 + abs(net_h - net_a)
 
-        # 3문장 스토리 나레이션 (단조로운 숫자 낭독 폐지!)
+        # 5문장 심층 스토리 나레이션 (18대 지표 · 30팀 순위 · 경기 고유 변수)
         if gap >= 5.0:
-            s1 = f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}, 시장은 {tts_clean(fav_name)} {fav_shin:.0f}퍼센트를 보지만 AI 모델은 {fav_mod:.0f}퍼센트로 {gap:.1f}퍼센트포인트 차이를 뒀습니다."
+            s1 = (
+                f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}의 맞대결은 시장과 AI의 시선이 뚜렷하게 갈리는 경기입니다. "
+                f"시장은 {tts_clean(fav_name)} 승률을 {fav_shin:.0f}퍼센트로 보고 있지만, AI 모델은 {fav_mod:.0f}퍼센트로 {gap:.1f}퍼센트포인트 차이를 뒀습니다."
+            )
         elif abs(shin_h - shin_a) <= 10.0:
-            s1 = f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}, 시장과 AI 모두 승부를 쉽게 못 가르는 팽팽한 접전입니다."
+            s1 = f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}, 시장과 AI 모두 어느 한쪽 손을 쉽게 들지 못하는 팽팽한 접전 매치업입니다."
         else:
-            s1 = f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}, 순효율 마진에서 {tts_clean(ko_h if net_h >= net_a else ko_a)} 쪽 체급 우위가 뚜렷한 매치업입니다."
+            strong = ko_h if net_h >= net_a else ko_a
+            s1 = f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}, 시즌 순효율 마진에서 {tts_clean(strong)} 쪽 체급 우위가 분명하지만 세부 슈팅 상성을 꼭 뜯어봐야 하는 경기입니다."
 
-        # 문장 2: 18대 지표 슈팅 공수 & 순위 스토리
-        if tp_h and opp_tp_a and rk_h.get("tp_pct") and rk_a.get("opp_tp_pct"):
-            s2 = f"리그 30팀 순위로 보면 {tts_clean(ko_h)}의 3점 성공률이 {rk_h['tp_pct']}위, {tts_clean(ko_a)}의 상대 3점 허용이 {rk_a['opp_tp_pct']}위라 외곽 슛 대결이 핵심입니다."
-        elif rk_h.get("netrtg") and rk_a.get("netrtg"):
-            s2 = f"30팀 순효율 순위에서 {tts_clean(ko_h)} {rk_h['netrtg']}위 대 {tts_clean(ko_a)} {rk_a['netrtg']}위로, 슈팅 효율과 수비 억지력에서 승부가 갈립니다."
+        # 문장 2: 유효 야투율(eFG%) 공수 30팀 순위 비교
+        if efg_h and efg_a and opp_efg_h and opp_efg_a:
+            efg_dom = ko_h if efg_h >= efg_a else ko_a
+            s2 = (
+                f"먼저 슈팅 공격 효율을 보면 {i_ga(tts_clean(ko_h))} {efg_h:.1f}퍼센트, {i_ga(tts_clean(ko_a))} {efg_a:.1f}퍼센트이고, "
+                f"상대 슈팅 허용은 각각 {opp_efg_h:.1f}퍼센트와 {opp_efg_a:.1f}퍼센트로 {tts_clean(efg_dom)} 쪽 야투 완성도가 돋보입니다."
+            )
         else:
-            s2 = f"경기당 실측 속도가 {pace_h:.1f} 대 {pace_a:.1f}이며 예상 총점 라인은 {m.get('total_line', '-')}점으로 형성돼 있습니다."
+            s2 = f"두 팀의 시즌 공격 효율과 수비 억지력을 비교하면 페인트존 마무리와 야투 성공률에서 승부처가 갈립니다."
 
-        # 문장 3: 경기별 고유 변수 1가지
+        # 문장 3: 3점 화력 vs 외곽 수비 30팀 순위 충돌
+        if tp_h and tp_a and rk_h.get("tp_pct") and rk_a.get("opp_tp_pct"):
+            s3 = (
+                f"외곽 대결도 흥미로운데요, 리그 30팀 순위로 {tts_clean(ko_h)}의 3점 성공률이 {rk_h['tp_pct']}위, "
+                f"{tts_clean(ko_a)}의 상대 3점 허용이 {rk_a['opp_tp_pct']}위라 외곽 슛이 터지느냐가 흐름을 크게 흔들 전망입니다."
+            )
+        elif tp_h and tp_a:
+            s3 = f"3점 성공률은 {tts_clean(ko_h)} {tp_h:.1f}퍼센트 대 {tts_clean(ko_a)} {tp_a:.1f}퍼센트로, 외곽 수비 로테이션 집중력이 핵심입니다."
+        else:
+            s3 = f"외곽 슈팅과 리바운드 단속에서 먼저 리듬을 잡는 팀이 3쿼터 이후 주도권을 쥘 가능성이 높습니다."
+
+        # 문장 4: 순효율 마진 & 경기 속도·총점 양상
+        if rk_h.get("netrtg") and rk_a.get("netrtg"):
+            s4 = (
+                f"30팀 순효율 순위는 {tts_clean(ko_h)} {rk_h['netrtg']}위 대 {tts_clean(ko_a)} {rk_a['netrtg']}위이며, "
+                f"경기당 속도는 {pace_h:.1f} 대 {pace_a:.1f}, 예상 총점 라인은 {m.get('total_line', '-')}점으로 형성돼 있습니다."
+            )
+        else:
+            s4 = f"양 팀 순효율 마진은 {net_h:+.1f} 대 {net_a:+.1f}이며, 예상 총점 라인은 {m.get('total_line', '-')}점 수준입니다."
+
+        # 문장 5: 경기 고유 변수 마무리 (중복 0% 보장)
+        nba_closers = []
         if fat:
-            s3 = f"무엇보다 {tts_clean(fat_str)} 일정이 걸려 있어 후반 체력 저하와 4쿼터 수비 집중력을 꼭 체크해야 합니다."
-        elif len(inj_h) + len(inj_a) >= 4:
-            s3 = f"홈 {len(inj_h)}명, 원정 {len(inj_a)}명의 결장 변수가 커서 경기 직전 최종 라인업 확인이 필수입니다."
-        else:
-            s3 = f"양 팀 정상 휴식에 결장 변수도 크지 않아 시즌 슈팅 효율과 외곽 수비력대로 흘러갈 가능성이 높습니다."
+            nba_closers.append((f"nba_fat_{idx}", f"무엇보다 {tts_clean(fat_str)} 강행군이 걸려 있어 4쿼터 후반 체력 저하와 수비 집중력 흔들림을 반드시 체크해야 합니다."))
+        if len(inj_h) + len(inj_a) >= 3:
+            nba_closers.append((f"nba_inj_{idx}", f"홈 {len(inj_h)}명, 원정 {len(inj_a)}명의 결장 변수가 적지 않은 만큼 경기 직전 최종 선발 라인업과 로테이션 확인이 필수입니다."))
+        if gap >= 5.0:
+            nba_closers.append(("nba_gap", f"시장과 AI의 시각 차가 {gap:.1f}퍼센트포인트나 벌어져 있는 만큼, 초반 1쿼터 야투 감각이 어느 쪽으로 기우는지 주목해 보세요."))
+        nba_fb = [
+            ("nba_fb0", f"양 팀 일정 부담이 크지 않아 시즌 슈팅 효율과 외곽 수비 지표가 정직하게 반영될 가능성이 높은 경기입니다."),
+            ("nba_fb1", f"벤치 구간 득점력과 후반 클러치 타임 턴오버 관리가 {wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}의 희비를 가를 핵심 변수입니다."),
+            ("nba_fb2", f"전반전 페이스 싸움에서 원하는 템포를 먼저 끌어내는 팀이 후반 승부처에서도 유리한 고지를 점할 전망입니다."),
+            ("nba_fb3", f"결장 변수보다 코트 위 외곽 슛 컨디션과 수비 리바운드 장악력이 오늘 경기 승패의 결정적 열쇠가 될 것입니다."),
+            ("nba_fb4", f"30팀 순위상 드러난 공수 상성이 실전에서도 그대로 이어질지, 초반 외곽 수비 대응을 눈여겨보시기 바랍니다."),
+        ]
+        nba_closers.extend(nba_fb[idx % len(nba_fb):] + nba_fb[:idx % len(nba_fb)])
+        s5 = _pick_unique_closer(nba_closers, used_closers)
 
         def fmt_rk(val, suffix, rk):
             if val is None:
@@ -446,7 +565,7 @@ def normalize_game(m, sport, idx=0):
             "gap": gap, "fav_name": fav_name, "fav_shin": fav_shin, "fav_mod": fav_mod,
             "story_priority": priority,
             "story_type": "gap" if gap >= 6.0 else ("fatigue" if fat else "rank"),
-            "script": f"{s1} {s2} {s3}",
+            "script": f"{s1} {s2} {s3} {s4} {s5}",
         }
 
     # ==================== SOCCER (최근 5경기 3대 실전 지표 중심!) ====================
@@ -501,82 +620,147 @@ def normalize_game(m, sport, idx=0):
     lg = lg_map.get(raw_lg, raw_lg)
     over25 = dc_obj.get("over_2_5", "-")
 
-    # 최근 5경기 3대 실전 지표 파싱
+    # 최근 5경기 3대 실전 지표 파싱 (실제 API 키 sot_for/sot_against + sot/sota + raw 폴백 완비)
     r5 = m.get("recent_5g") or {}
-    r5_h = r5.get("home") if isinstance(r5.get("home"), dict) else None
-    r5_a = r5.get("away") if isinstance(r5.get("away"), dict) else None
-    has_r5 = bool(r5_h and r5_a and r5_h.get("sot") is not None and r5_a.get("sot") is not None)
+    r5_h = _extract_r5_side(r5, "home")
+    r5_a = _extract_r5_side(r5, "away")
+    has_r5 = bool(r5_h and r5_a and (
+        (r5_h["sot"] is not None and r5_a["sot"] is not None) or
+        (r5_h["xg"] is not None and r5_a["xg"] is not None) or
+        (r5_h["pts"] is not None and r5_a["pts"] is not None)
+    ))
 
     luck_h_lbl, luck_h_bg, luck_h_fg = ("실력대로", CARD_SUB, SUB_TXT)
     luck_a_lbl, luck_a_bg, luck_a_fg = ("실력대로", CARD_SUB, SUB_TXT)
     r5_story_short = ""
     r5_story_tts = ""
+    r5_luck_closer = None
+    r5_sot_closer = None
+    r5_chip = ""
     r5_priority = 0
 
+    sot_h = sota_h = sot_a = sota_a = 0.0
+    xg5_h = xga5_h = xg5_a = xga5_a = 0.0
+    pts_h = xpts_h = pts_a = xpts_a = 0.0
+    diff_h = diff_a = 0.0
+
     if has_r5:
-        sot_h, sota_h = _safe_float(r5_h.get("sot"), 0.0), _safe_float(r5_h.get("sota"), 0.0)
-        sot_a, sota_a = _safe_float(r5_a.get("sot"), 0.0), _safe_float(r5_a.get("sota"), 0.0)
-        xg5_h, xga5_h = _safe_float(r5_h.get("xg"), 0.0), _safe_float(r5_h.get("xga"), 0.0)
-        xg5_a, xga5_a = _safe_float(r5_a.get("xg"), 0.0), _safe_float(r5_a.get("xga"), 0.0)
-        pts_h, xpts_h = _safe_float(r5_h.get("pts"), 0.0), _safe_float(r5_h.get("xpts"), 0.0)
-        pts_a, xpts_a = _safe_float(r5_a.get("pts"), 0.0), _safe_float(r5_a.get("xpts"), 0.0)
+        sot_h = r5_h["sot"] if r5_h["sot"] is not None else 0.0
+        sota_h = r5_h["sota"] if r5_h["sota"] is not None else 0.0
+        sot_a = r5_a["sot"] if r5_a["sot"] is not None else 0.0
+        sota_a = r5_a["sota"] if r5_a["sota"] is not None else 0.0
+        xg5_h = r5_h["xg"] if r5_h["xg"] is not None else 0.0
+        xga5_h = r5_h["xga"] if r5_h["xga"] is not None else 0.0
+        xg5_a = r5_a["xg"] if r5_a["xg"] is not None else 0.0
+        xga5_a = r5_a["xga"] if r5_a["xga"] is not None else 0.0
+        pts_h = r5_h["pts"] if r5_h["pts"] is not None else 0.0
+        xpts_h = r5_h["xpts"] if r5_h["xpts"] is not None else 0.0
+        pts_a = r5_a["pts"] if r5_a["pts"] is not None else 0.0
+        xpts_a = r5_a["xpts"] if r5_a["xpts"] is not None else 0.0
 
-        luck_h_lbl, luck_h_bg, luck_h_fg = _judge_r5_luck(pts_h, xpts_h)
-        luck_a_lbl, luck_a_bg, luck_a_fg = _judge_r5_luck(pts_a, xpts_a)
+        luck_h_lbl, luck_h_bg, luck_h_fg = _judge_r5_luck(r5_h["pts"], r5_h["xpts"])
+        luck_a_lbl, luck_a_bg, luck_a_fg = _judge_r5_luck(r5_a["pts"], r5_a["xpts"])
 
-        sot_win = f"{ko_h} 우세" if (sot_h - sota_h) >= (sot_a - sota_a) else f"{ko_a} 우세"
-        xg_win = f"{ko_h} 우세" if (xg5_h - xga5_h) >= (xg5_a - xga5_a) else f"{ko_a} 우세"
+        sot_net_h = sot_h - sota_h
+        sot_net_a = sot_a - sota_a
+        xg_net_h = xg5_h - xga5_h
+        xg_net_a = xg5_a - xga5_a
+        sot_win_team = ko_h if sot_net_h >= sot_net_a else ko_a
+        xg_win_team = ko_h if xg_net_h >= xg_net_a else ko_a
+        sot_win = f"{sot_win_team} 우세"
+        xg_win = f"{xg_win_team} 우세"
 
-        # 최근 5G 핵심 스토리 문장 생성
-        diff_h = pts_h - xpts_h
-        diff_a = pts_a - xpts_a
+        diff_h = round(pts_h - xpts_h, 1) if (r5_h["pts"] is not None and r5_h["xpts"] is not None) else 0.0
+        diff_a = round(pts_a - xpts_a, 1) if (r5_a["pts"] is not None and r5_a["xpts"] is not None) else 0.0
+
+        # 최근 5G 핵심 스토리 문장 생성 (문장 2: 최근 5경기 유효슈팅 & 기대득실 중심!)
+        sot_dom_val = sot_h if sot_win_team == ko_h else sot_a
+        sota_dom_val = sota_h if sot_win_team == ko_h else sota_a
+        xg_dom_val = xg5_h if xg_win_team == ko_h else xg5_a
+        xga_dom_val = xga5_h if xg_win_team == ko_h else xga5_a
+
+        if abs(sot_net_h - sot_net_a) >= 1.8:
+            r5_story_tts = (
+                f"최근 5경기 유효슈팅을 보면 {i_ga(tts_clean(sot_win_team))} 경기당 {sot_dom_val:.1f}개 공격에 "
+                f"허용은 {sota_dom_val:.1f}개로 슈팅 장악력이 크게 앞서고, 기대득실도 {xg_dom_val:.2f} 대 {xga_dom_val:.2f}로 우세합니다."
+            )
+            r5_sot_closer = (
+                f"최근 5경기 슈팅 순마진에서 {i_ga(tts_clean(sot_win_team))} 확실히 앞서고 있어, "
+                f"선제골만 터지면 경기 주도권을 끝까지 쥘 가능성이 높습니다."
+            )
+        elif abs(xg_net_h - xg_net_a) >= 0.55:
+            r5_story_tts = (
+                f"최근 5경기 기대득실을 비교하면 {i_ga(tts_clean(xg_win_team))} 경기당 {xg_dom_val:.2f}득점에 "
+                f"실점 억제 {xga_dom_val:.2f}골로 내용 면에서 확실한 우위를 쌓아가고 있습니다."
+            )
+        else:
+            r5_story_tts = (
+                f"최근 5경기 유효슈팅은 {tts_clean(ko_h)} {sot_h:.1f}개 대 {tts_clean(ko_a)} {sot_a:.1f}개, "
+                f"기대득점은 {xg5_h:.2f} 대 {xg5_a:.2f}로 최근 실전 경기력이 팽팽하게 맞서고 있습니다."
+            )
+
+        # 운/거품 판별 (문장 3용 강렬한 마무리 + 썸네일 태그)
         if diff_h <= -1.8:
             r5_story_short = f"{ko_h} 5G 불운·반등"
-            r5_story_tts = f"최근 5경기 내용을 까보면 {tts_clean(ko_h)}가 실제 승점 {pts_h:.0f}점인데 기대승점은 {xpts_h:.1f}점으로 전형적인 불운 반등 구간에 들어와 있습니다."
-            r5_priority = 92
+            r5_chip = f"5G {ko_h} 불운·반등 ({diff_h:+.1f}점)"
+            r5_luck_closer = (
+                f"특히 {eun_neun(tts_clean(ko_h))} 최근 5경기 실제 승점이 {pts_h:.0f}점인데 기대승점은 {xpts_h:.1f}점으로 "
+                f"내용 대비 운이 크게 따르지 않았던 만큼, 오늘 경기 반등 여부가 최대 관전 포인트입니다."
+            )
+            r5_priority = 94
         elif diff_a <= -1.8:
             r5_story_short = f"{ko_a} 5G 불운·반등"
-            r5_story_tts = f"최근 5경기 내용을 보면 {tts_clean(ko_a)}가 실제 승점 {pts_a:.0f}점에 비해 기대승점이 {xpts_a:.1f}점으로 높아, 내용 대비 운이 없던 반등 후보입니다."
-            r5_priority = 92
+            r5_chip = f"5G {ko_a} 불운·반등 ({diff_a:+.1f}점)"
+            r5_luck_closer = (
+                f"특히 {eun_neun(tts_clean(ko_a))} 최근 5경기 실제 승점 {pts_a:.0f}점에 비해 기대승점이 {xpts_a:.1f}점으로 "
+                f"전형적인 불운 구간에 걸려 있어, 오늘 경기에서 화력이 터질지 주목해야 합니다."
+            )
+            r5_priority = 94
         elif diff_h >= 1.8:
             r5_story_short = f"{ko_h} 5G 거품 주의"
-            r5_story_tts = f"최근 5경기에서 {tts_clean(ko_h)}는 실제 승점 {pts_h:.0f}점을 챙겼지만 기대승점은 {xpts_h:.1f}점에 그쳐 거품 주의 구간으로 잡혔습니다."
-            r5_priority = 90
+            r5_chip = f"5G {ko_h} 거품 주의 ({diff_h:+.1f}점)"
+            r5_luck_closer = (
+                f"반면 {eun_neun(tts_clean(ko_h))} 최근 5경기 실제 승점 {pts_h:.0f}점을 챙겼지만 기대승점은 {xpts_h:.1f}점에 그쳐 "
+                f"거품 주의 구간인 만큼, 오늘 경기에서 진짜 실력이 시험대에 오릅니다."
+            )
+            r5_priority = 92
         elif diff_a >= 1.8:
             r5_story_short = f"{ko_a} 5G 거품 주의"
-            r5_story_tts = f"최근 5경기에서 {tts_clean(ko_a)}는 실제 승점 {pts_a:.0f}점으로 잘 나갔지만 기대승점은 {xpts_a:.1f}점에 불과해 거품 주의가 필요합니다."
-            r5_priority = 90
-        elif abs((xg5_h - xga5_h) - (xg5_a - xga5_a)) >= 0.6:
-            dom = ko_h if (xg5_h - xga5_h) > (xg5_a - xga5_a) else ko_a
-            dom_sot = sot_h if dom == ko_h else sot_a
-            dom_xg = xg5_h if dom == ko_h else xg5_a
-            r5_story_short = f"{dom} 5G 경기력 압도"
-            r5_story_tts = f"최근 5경기 실전 지표에서는 {tts_clean(dom)}가 경기당 유효슈팅 {dom_sot:.1f}개, 기대득점 {dom_xg:.2f}골로 경기 내용을 확실히 압도하고 있습니다."
-            r5_priority = 82
+            r5_chip = f"5G {ko_a} 거품 주의 ({diff_a:+.1f}점)"
+            r5_luck_closer = (
+                f"반면 {eun_neun(tts_clean(ko_a))} 최근 5경기 실제 승점이 {pts_a:.0f}점이지만 기대승점은 {xpts_a:.1f}점에 불과해 "
+                f"과열 거품이 빠질 수 있는 타이밍인지 꼭 짚고 넘어가야 합니다."
+            )
+            r5_priority = 92
+        elif abs(xg_net_h - xg_net_a) >= 0.6:
+            r5_story_short = f"{xg_win_team} 5G 경기력 압도"
+            r5_chip = f"5G {xg_win_team} 기대득실 우세"
+            r5_priority = 84
         else:
-            r5_story_short = f"5G {xg_win}"
-            r5_story_tts = f"최근 5경기 유효슈팅은 {sot_h:.1f}개 대 {sot_a:.1f}개, 기대득실은 {xg5_h:.2f} 대 {xg5_a:.2f}로 두 팀 다 최근 흐름은 실력대로 흘러가고 있습니다."
-            r5_priority = 60
+            r5_story_short = f"5G {sot_win}"
+            r5_chip = f"5G 유효슈팅 {sot_win}"
+            r5_priority = 68
 
-        hero_title = "최근 5경기 실전 경기력 (유효슈팅 · 기대득실 · 운/실력 판별)"
+        pts_badge = luck_h_lbl if abs(diff_h) >= abs(diff_a) else luck_a_lbl
+        hero_title = "최근 5경기 실전 경기력 (유효슈팅 · 기대득실 · 승점 거품/불운)"
         hero_cards = [
             {
                 "title": "5G 유효슈팅",
                 "h_val": f"공격 {sot_h:.1f}  /  허용 {sota_h:.1f}",
                 "a_val": f"공격 {sot_a:.1f}  /  허용 {sota_a:.1f}",
                 "badge": sot_win,
-                "badge_bg": EMERALD_BG if sot_win.startswith(ko_h) else BLUE_BG,
+                "badge_bg": EMERALD_BG if sot_win_team == ko_h else BLUE_BG,
                 "badge_fg": WHITE,
-                "badge_border": EMERALD if sot_win.startswith(ko_h) else BLUE,
+                "badge_border": EMERALD if sot_win_team == ko_h else BLUE,
             },
             {
                 "title": "5G 기대득실",
                 "h_val": f"득점 {xg5_h:.2f}  /  실점 {xga5_h:.2f}",
                 "a_val": f"득점 {xg5_a:.2f}  /  실점 {xga5_a:.2f}",
                 "badge": xg_win,
-                "badge_bg": EMERALD_BG if xg_win.startswith(ko_h) else BLUE_BG,
+                "badge_bg": EMERALD_BG if xg_win_team == ko_h else BLUE_BG,
                 "badge_fg": WHITE,
-                "badge_border": EMERALD if xg_win.startswith(ko_h) else BLUE,
+                "badge_border": EMERALD if xg_win_team == ko_h else BLUE,
             },
             {
                 "title": "5G 승점 vs 기대",
@@ -584,39 +768,43 @@ def normalize_game(m, sport, idx=0):
                 "a_val": f"{pts_a:.0f}점 (기대 {xpts_a:.1f})",
                 "h_tag": luck_h_lbl, "h_tag_col": luck_h_fg,
                 "a_tag": luck_a_lbl, "a_tag_col": luck_a_fg,
-                "badge": luck_h_lbl if abs(diff_h) >= abs(diff_a) else luck_a_lbl,
-                "badge_bg": EMERALD_BG if "반등" in (luck_h_lbl if abs(diff_h) >= abs(diff_a) else luck_a_lbl) else AMBER_BG,
+                "badge": pts_badge,
+                "badge_bg": EMERALD_BG if "반등" in pts_badge else (AMBER_BG if ("거품" in pts_badge or "과열" in pts_badge) else BLUE_BG),
                 "badge_fg": WHITE,
-                "badge_border": EMERALD if "반등" in (luck_h_lbl if abs(diff_h) >= abs(diff_a) else luck_a_lbl) else AMBER_BORDER,
+                "badge_border": EMERALD if "반등" in pts_badge else (AMBER_BORDER if ("거품" in pts_badge or "과열" in pts_badge) else BLUE),
             },
         ]
     else:
-        # 5G 데이터가 없는 컵대회 등일 때는 18대 핵심 지표 3종으로 깔끔 대체
+        # 최근 5G 데이터가 없는 컵대회 등일 때도 밋밋한 휴식 시간 대신 골키퍼 선방 & 역습 상성 배치
+        ps_h_f = _safe_float(psxg_obj.get("home"), 0.0)
+        ps_a_f = _safe_float(psxg_obj.get("away"), 0.0)
         r5_story_short = f"AI {gap:.1f}%p 괴리" if gap >= 4.0 else f"예상 xG {exp_xg.get('home', '-')}:{exp_xg.get('away', '-')}"
-        r5_story_tts = f"오늘 AI 예상 기대득점은 {exp_xg.get('home', 0)} 대 {exp_xg.get('away', 0)}로, 시즌 평균 득점력과 압박 강도 차이가 그대로 반영됐습니다."
-        hero_title = "핵심 18대 지표 · 찬스 창출 & 수비 상성"
+        r5_story_tts = f"오늘 AI 예상 기대득점은 {exp_xg.get('home', 0)} 대 {exp_xg.get('away', 0)}로, 시즌 평균 공격 효율과 전방 압박 강도 차이가 그대로 반영됐습니다."
+        r5_chip = f"압박 PPDA {ppda_obj.get('home', '-')} vs {ppda_obj.get('away', '-')}"
+        hero_title = "핵심 18대 지표 · 찬스 창출 & 수비·골키퍼 상성"
         hero_cards = [
             {
-                "title": "오늘 AI 예상 기대득점 (xG)",
+                "title": "오늘 AI 예상 xG",
                 "h_val": f"{exp_xg.get('home', '-')}골",
                 "a_val": f"{exp_xg.get('away', '-')}골",
                 "badge": f"2.5오버 {over25}%",
-                "badge_bg": BLUE_BG, "badge_fg": BLUE,
+                "badge_bg": BLUE_BG, "badge_fg": WHITE, "badge_border": BLUE,
             },
             {
-                "title": "전방 압박 강도 (PPDA · 낮을수록↑)",
+                "title": "전방 압박 (PPDA)",
                 "h_val": f"{ppda_obj.get('home', '-')}",
                 "a_val": f"{ppda_obj.get('away', '-')}",
-                "badge": "압박 상성",
-                "badge_bg": EMERALD_BG, "badge_fg": EMERALD,
+                "badge": "낮을수록 강함",
+                "badge_bg": EMERALD_BG, "badge_fg": WHITE, "badge_border": EMERALD,
             },
             {
-                "title": "역습 노출 & 휴식 시간",
-                "h_val": f"{ce_h} · {rest_obj.get('home_hours', '-')}h",
-                "a_val": f"{ce_a} · {rest_obj.get('away_hours', '-')}h",
-                "badge": vol_badge or "정상 컨디션",
-                "badge_bg": RED_BG if vol_badge else CARD_SUB,
-                "badge_fg": ROSE if vol_badge else SUB_TXT,
+                "title": "골키퍼 선방 & 역습",
+                "h_val": f"PSxG {ps_h_f:+.2f} · {ce_h}",
+                "a_val": f"PSxG {ps_a_f:+.2f} · {ce_a}",
+                "badge": vol_badge or "수비 상성",
+                "badge_bg": AMBER_BG if vol_badge else BLUE_BG,
+                "badge_fg": WHITE,
+                "badge_border": AMBER_BORDER if vol_badge else BLUE,
             },
         ]
 
@@ -624,7 +812,7 @@ def normalize_game(m, sport, idx=0):
     # 일방적 강팀(시장 65%+ 이고 AI도 25%p+ 우세)은 AI 괴리를 과장 강조하지 않고 최근 5G 포인트를 우선 채택
     is_lopsided = (fav_shin >= 65.0 and abs(mod_h - mod_a) >= 25.0)
     if r5_priority >= 90:
-        hook_badge = f"★ {r5_story_short} · 5G 내용 반전 체크"
+        hook_badge = f"★ {r5_story_short} · 최근 5G 반전 체크"
         thumb_tag = r5_story_short
         tag_bg = EMERALD_BG if "반등" in r5_story_short else AMBER_BG
         tag_fg = WHITE
@@ -641,65 +829,170 @@ def normalize_game(m, sport, idx=0):
         hook_badge = f"▲ {vol_badge} · {r5_story_short}"
         thumb_tag = vol_badge
         tag_bg, tag_fg, tag_border = AMBER_BG, WHITE, AMBER_BORDER
-        priority = 84
+        priority = 86
         story_type = "vol"
     else:
         hook_badge = f"● {r5_story_short} · {lg}"
         thumb_tag = r5_story_short
         tag_bg, tag_fg, tag_border = BLUE_BG, WHITE, BLUE
-        priority = max(r5_priority, 55)
+        priority = max(r5_priority, 58)
         story_type = "form"
 
-    # 3문장 스토리 나레이션 (매 경기 다른 문장, 숫자 6개 줄줄 읽기 완전 폐지!)
-    if gap >= 5.0 and fav_diff < 0:
-        s1 = f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}, 시장은 {tts_clean(fav_name)} {fav_shin:.0f}퍼센트 우세를 보지만 AI 모델은 {fav_mod:.0f}퍼센트로 {gap:.1f}퍼센트포인트나 낮춰 잡은 경계 경기입니다."
-    elif gap >= 5.0 and fav_diff > 0:
-        s1 = f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}, AI 모델이 시장보다 {tts_clean(fav_name)} 승률을 {gap:.1f}퍼센트포인트 더 높게 평가한 경기입니다."
+    # ==================== 5문장 심층 스토리 나레이션 (최근 5G 정밀 해부 + 마무리 중복 0%!) ====================
+    # 문장 1: 매치업 구도 & 시장 vs AI 시각 차
+    if gap >= 5.0 and fav_diff < 0 and not is_lopsided:
+        s1 = (
+            f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}의 대결은 시장과 AI의 판단이 엇갈리는 흥미로운 매치업입니다. "
+            f"시장은 {tts_clean(fav_name)} 승률을 {fav_shin:.0f}퍼센트로 보지만, AI 모델은 {fav_mod:.0f}퍼센트로 {gap:.1f}퍼센트포인트 낮춰 잡아 주의가 필요합니다."
+        )
+    elif gap >= 5.0 and fav_diff > 0 and not is_lopsided:
+        s1 = (
+            f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}, AI 모델이 시장보다 {tts_clean(fav_name)}의 승리 가능성을 "
+            f"{gap:.1f}퍼센트포인트 더 높게 평가한 주목 매치업입니다."
+        )
+    elif is_lopsided:
+        s1 = (
+            f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}, 객관적인 전력 지수에서는 {tts_clean(fav_name)} 쪽 우세가 뚜렷하지만 "
+            f"최근 5경기 세부 지표에서 반드시 짚고 넘어가야 할 흐름이 잡힌 경기입니다."
+        )
     elif abs(shin_h - shin_a) <= 12.0:
-        s1 = f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}, 시장과 AI 모두 어느 한쪽 손을 쉽게 들지 못하는 팽팽한 승부입니다."
+        s1 = (
+            f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}, 시장과 AI 모두 어느 한쪽 손을 쉽게 들지 못할 만큼 "
+            f"전력 균형이 팽팽하게 맞서는 승부입니다."
+        )
     else:
-        s1 = f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}, 전력 지표상 {tts_clean(fav_name)} 우위가 예상되지만 최근 경기 내용을 꼭 짚어봐야 하는 매치업입니다."
+        s1 = (
+            f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}, 이름값이나 순위표보다 최근 5경기 실전 경기력이 "
+            f"승부의 방향을 결정할 핵심 매치업입니다."
+        )
 
-    s2 = r5_story_tts
+    # 문장 2 & 3 & 4: 최근 5경기 유효슈팅 -> 최근 5경기 기대득실 -> 최근 5경기 승점 vs 기대승점(운/거품 판별)
+    if has_r5:
+        sot_net_h = sot_h - sota_h
+        sot_net_a = sot_a - sota_a
+        sot_lead = ko_h if sot_net_h >= sot_net_a else ko_a
+        xg_net_h = xg5_h - xga5_h
+        xg_net_a = xg5_a - xga5_a
+        xg_lead = ko_h if xg_net_h >= xg_net_a else ko_a
 
-    # 문장 3: 경기별 고유 변수 1가지 (복붙 멘트 금지!)
+        # 문장 2: 최근 5경기 유효슈팅 공격·허용 양 팀 정밀 비교
+        if abs(sot_net_h - sot_net_a) >= 1.5:
+            s2 = (
+                f"먼저 최근 5경기 유효슈팅을 보면 {eun_neun(tts_clean(ko_h))} 경기당 {sot_h:.1f}개 공격에 {sota_h:.1f}개를 허용한 반면, "
+                f"{eun_neun(tts_clean(ko_a))} {sot_a:.1f}개 공격에 허용은 {sota_a:.1f}개로 {tts_clean(sot_lead)} 쪽 슈팅 장악력이 확실히 앞섭니다."
+            )
+        else:
+            s2 = (
+                f"먼저 최근 5경기 유효슈팅 흐름은 {i_ga(tts_clean(ko_h))} 공격 {sot_h:.1f}개, 허용 {sota_h:.1f}개, "
+                f"{i_ga(tts_clean(ko_a))} 공격 {sot_a:.1f}개, 허용 {sota_a:.1f}개로 두 팀이 치열하게 슈팅을 주고받는 양상입니다."
+            )
+
+        # 문장 3: 최근 5경기 기대득실(xG/xGA) + 오늘 예상 xG 연결
+        exp_h_v = exp_xg.get("home", "-")
+        exp_a_v = exp_xg.get("away", "-")
+        if abs(xg_net_h - xg_net_a) >= 0.45:
+            s3 = (
+                f"슈팅의 질을 보여주는 최근 5경기 기대득실에서도 {tts_clean(ko_h)} {xg5_h:.2f} 대 {xga5_h:.2f}, "
+                f"{tts_clean(ko_a)} {xg5_a:.2f} 대 {xga5_a:.2f}로 {i_ga(tts_clean(xg_lead))} 공수 밸런스에서 우위를 점하고 있으며, "
+                f"오늘 AI 예상 기대득점 역시 {exp_h_v} 대 {exp_a_v}로 산출됐습니다."
+            )
+        else:
+            s3 = (
+                f"최근 5경기 기대득실 역시 {tts_clean(ko_h)} {xg5_h:.2f} 대 {xga5_h:.2f}, "
+                f"{tts_clean(ko_a)} {xg5_a:.2f} 대 {xga5_a:.2f}로 팽팽한 흐름을 보이며, "
+                f"오늘 AI 예상 기대득점도 {exp_h_v} 대 {exp_a_v}로 엇비슷하게 형성돼 있습니다."
+            )
+
+        # 문장 4: 최근 5경기 승점 vs 기대승점 (운/거품 정밀 판별)
+        if diff_h <= -1.5:
+            s4 = (
+                f"가장 눈여겨볼 대목은 승점과 기대승점의 격차인데요, {eun_neun(tts_clean(ko_h))} 최근 5경기 실제 승점이 {pts_h:.0f}점에 그쳤지만 "
+                f"기대승점은 {xpts_h:.1f}점으로 내용 대비 운이 크게 따르지 않았던 전형적인 반등 후보 구간입니다."
+            )
+        elif diff_a <= -1.5:
+            s4 = (
+                f"특히 승점 대비 기대승점을 까보면 {eun_neun(tts_clean(ko_a))} 실제 승점이 {pts_a:.0f}점이지만 기대승점은 {xpts_a:.1f}점에 달해, "
+                f"경기 내용에 비해 승점을 덜 챙긴 불운 반등 구간에 들어와 있습니다."
+            )
+        elif diff_h >= 1.5:
+            s4 = (
+                f"반면 승점과 기대승점을 비교하면 {eun_neun(tts_clean(ko_h))} 최근 5경기에서 실제 승점 {pts_h:.0f}점을 챙겼지만 "
+                f"기대승점은 {xpts_h:.1f}점에 머물러, 결과에 거품이 낀 과열 주의 신호가 켜졌습니다."
+            )
+        elif diff_a >= 1.5:
+            s4 = (
+                f"주목할 점은 {tts_clean(ko_a)}의 최근 5경기 실제 승점이 {pts_a:.0f}점으로 높지만 기대승점은 {xpts_a:.1f}점에 불과해, "
+                f"수치상 과열 거품이 빠질 수 있는 경계 구간에 걸려 있다는 점입니다."
+            )
+        else:
+            s4 = (
+                f"최근 5경기 실제 승점과 기대승점은 {tts_clean(ko_h)} {pts_h:.0f}점 대 기대 {xpts_h:.1f}점, "
+                f"{tts_clean(ko_a)} {pts_a:.0f}점 대 기대 {xpts_a:.1f}점으로 두 팀 모두 큰 거품이나 불운 없이 실력대로 성적을 내고 있습니다."
+            )
+    else:
+        # 5G 데이터가 없는 컵대회 등일 때도 3문장(s2, s3, s4) 알차게 구성
+        s2 = f"오늘 AI 모델이 계산한 예상 기대득점은 {tts_clean(ko_h)} {exp_xg.get('home', 0)}골 대 {tts_clean(ko_a)} {exp_xg.get('away', 0)}골로 공격 화력 차이가 뚜렷하게 반영됐습니다."
+        s3 = f"전방 압박 강도 지표인 PPDA는 {ppda_obj.get('home', '-')} 대 {ppda_obj.get('away', '-')}로, 중원 압박과 빌드업 싸움에서 경기 템포가 갈릴 전망입니다."
+        s4 = f"수비 라인 역습 노출 등급은 {tts_clean(ko_h)} {ce_h}, {tts_clean(ko_a)} {ce_a}로 나타나 뒷공간 관리와 전환 수비 완성도가 중요합니다."
+
+    # 문장 5: 경기별 고유 전술·변수 마무리 (used_closers로 같은 영상 내 중복 0%!)
     rh = _safe_float(rest_obj.get("home_hours"), 120.0)
     ra = _safe_float(rest_obj.get("away_hours"), 120.0)
     ps_h = _safe_float(psxg_obj.get("home"), 0.0)
     ps_a = _safe_float(psxg_obj.get("away"), 0.0)
+    ppda_h = _safe_float(ppda_obj.get("home"), None)
+    ppda_a = _safe_float(ppda_obj.get("away"), None)
     ov_val = _safe_float(over25, 50.0)
 
+    closers = []
     if vol_badge and vol_reasons:
-        s3 = f"여기에 6축 경보에서 {tts_clean(str(vol_reasons[0]))} 변수가 떴으니 경기 전 라인업과 흐름을 꼭 체크하세요."
-    elif rh < 78 or ra < 78:
+        closers.append((f"vol_{idx}", f"여기에 6축 변수 경보에서 {tts_clean(str(vol_reasons[0]))} 신호까지 포착된 만큼, 경기 직전 최종 선발 라인업과 컨디션 변화를 꼭 확인하시기 바랍니다."))
+    if rh < 78 or ra < 78:
         tired = ko_h if rh < ra else ko_a
-        s3 = f"특히 {tts_clean(tired)}의 직전 경기 후 휴식이 짧아 후반 체력 저하가 최대 변수입니다."
-    elif abs(ps_h) >= 0.15 or abs(ps_a) >= 0.15:
+        t_hr = min(rh, ra)
+        closers.append(("rest", f"특히 {i_ga(tts_clean(tired))} 직전 경기 후 {t_hr:.0f}시간 만의 짧은 휴식으로 나서는 일정이라, 후반 60분 이후 체력 저하가 승부를 가를 결정적 변수입니다."))
+    if abs(ps_h) >= 0.12 or abs(ps_a) >= 0.12:
         gk_t = ko_h if abs(ps_h) >= abs(ps_a) else ko_a
         gk_v = ps_h if abs(ps_h) >= abs(ps_a) else ps_a
         if gk_v > 0:
-            s3 = f"또 {tts_clean(gk_t)} 골키퍼의 선방 세이브 마진이 플러스 {gk_v:.2f}골로 뛰어나 실점을 줄이는 변수가 될 수 있습니다."
+            closers.append(("psxg_pos", f"마지막으로 {tts_clean(gk_t)} 골키퍼의 선방 지표가 플러스 {gk_v:.2f}골로 든든하게 버티고 있어, 막판 한 골 승부에서 결정적 변수가 될 수 있습니다."))
         else:
-            s3 = f"또 {tts_clean(gk_t)} 골키퍼의 선방 마진이 마이너스 {abs(gk_v):.2f}골로 흔들려 슈팅 허용 시 실점 위험이 큽니다."
-    elif ce_h == "위험" or ce_a == "위험":
+            closers.append(("psxg_neg", f"마지막으로 {tts_clean(gk_t)} 골키퍼의 선방 지표가 마이너스 {abs(gk_v):.2f}골로 흔들리고 있어, 유효슈팅을 내줄 때 실점 리스크가 크다는 점을 기억해 두세요."))
+    if ce_h == "위험" or ce_a == "위험":
         risk_t = ko_h if ce_h == "위험" else ko_a
-        s3 = f"수비 라인이 높은 {tts_clean(risk_t)} 쪽 역습 노출 위험이 잡혀 있어 뒷공간 방어가 승부처입니다."
-    elif ov_val >= 58.0:
-        s3 = f"AI 모델은 2.5골 오버 확률을 {ov_val:.0f}퍼센트로 보고 있어 다득점 공방전 양상이 유력합니다."
-    elif ov_val <= 42.0:
-        s3 = f"AI 모델이 2.5골 언더 흐름을 강하게 보고 있어 한 골 싸움의 팽팽한 양상이 예상됩니다."
-    else:
-        s3 = f"두 팀 모두 휴식 여유가 충분한 만큼 최근 5경기 슈팅 효율과 찬스 결정력이 승부를 가를 전망입니다."
+        closers.append(("counter", f"수비 라인이 높은 {tts_clean(risk_t)} 쪽 역습 노출 경고가 잡혀 있는 만큼, 상대의 빠른 역습 전환을 막아내느냐가 오늘 경기의 최대 승부처입니다."))
+    if ppda_h is not None and ppda_a is not None and abs(ppda_h - ppda_a) >= 2.0:
+        press_t = ko_h if ppda_h < ppda_a else ko_a
+        closers.append(("ppda", f"전방 압박 지수에서 {i_ga(tts_clean(press_t))} 훨씬 강한 압박을 구사하고 있어, 전반 초반 상대 빌드업을 얼마나 효과적으로 끊어내느냐가 핵심 관전 포인트입니다."))
+    if ov_val >= 55.0:
+        closers.append(("over25", f"AI 모델이 2.5골 오버 확률을 {ov_val:.0f}퍼센트로 높게 보고 있는 만큼, 양 팀이 공격적으로 부딪히는 화끈한 다득점 공방전이 기대됩니다."))
+    elif ov_val <= 45.0:
+        closers.append(("under25", f"AI 모델이 2.5골 언더 흐름을 강하게 점치고 있어, 작은 수비 실수 하나가 승패를 가르는 팽팽한 한 골 싸움이 예상됩니다."))
 
+    fallback_pool = [
+        ("fb_0", f"결국 최근 5경기에서 쌓아 올린 슈팅 효율과 찬스 마무리 집중력이 오늘 90분 승부의 향방을 가를 핵심 열쇠입니다."),
+        ("fb_1", f"초반 선제골이 어느 쪽에서 먼저 터지느냐에 따라 최근 5경기 흐름이 그대로 굳어질지, 반전이 일어날지 지켜보시기 바랍니다."),
+        ("fb_2", f"순위표 이미지보다 최근 5경기 실전 데이터가 훨씬 정직하게 말해주는 경기인 만큼, 전반 슈팅 템포와 점유율 균형을 눈여겨보세요."),
+        ("fb_3", f"양 팀의 최근 5경기 공격 전개와 실점 억제력이 정면으로 맞부딪히는 만큼, 세트피스와 세컨드볼 집중력이 승패를 좌우할 전망입니다."),
+        ("fb_4", f"데이터상 최근 5경기 실전 폼의 미세한 차이가 후반 승부처 결정력으로 이어질지 확인하는 것이 오늘 경기의 백미입니다."),
+    ]
+    closers.extend(fallback_pool[idx % len(fallback_pool):] + fallback_pool[:idx % len(fallback_pool)])
+    s5 = _pick_unique_closer(closers, used_closers)
+
+    # 우측 핵심 체크 변수 칩 (의미 없는 장시간 휴식 대신 최근 5G 핵심 요약 우선!)
     risk_chips = []
     if vol_badge:
         risk_chips.append(vol_badge)
-    risk_chips.append(f"AI-시장 {gap:.1f}%p 차")
-    risk_chips.append(f"2.5오버 {over25}%")
-    if ce_h == "위험" or ce_a == "위험":
+    if r5_chip:
+        risk_chips.append(r5_chip)
+    if rh < 78 or ra < 78:
+        risk_chips.append(f"피로 변수({ko_h if rh < ra else ko_a} {min(rh, ra):.0f}h)")
+    elif ce_h == "위험" or ce_a == "위험":
         risk_chips.append(f"역습 위험({ko_h if ce_h == '위험' else ko_a})")
     else:
-        risk_chips.append(f"휴식 {rest_obj.get('home_hours', '-')}h/{rest_obj.get('away_hours', '-')}h")
+        risk_chips.append(f"2.5오버 {over25}%")
+    if len(risk_chips) < 3:
+        risk_chips.append(f"AI-시장 {gap:.1f}%p 차")
 
     return {
         "sport": "soccer",
@@ -719,7 +1012,7 @@ def normalize_game(m, sport, idx=0):
         "r5_story_short": r5_story_short,
         "story_priority": priority,
         "story_type": story_type,
-        "script": f"{s1} {s2} {s3}",
+        "script": f"{s1} {s2} {s3} {s4} {s5}",
     }
 
 
@@ -868,7 +1161,7 @@ def render_all_graphics(games, sport, out_dir, slide_dir, logo_dir, thumb_hook):
     draw_rounded(dd, (290, 470, 1630, 740), 28, CARD_DARK, outline=CARD_BORDER, width=2)
     draw_text_center(dd, W // 2, 520, "개발자 브리핑 안내", fnt(34, True), accent)
     draw_text_center(dd, W // 2, 588, "모든 경기 지표가 AI 데이터로 분석되는 만큼,", fnt(36, False), WHITE)
-    draw_text_center(dd, W // 2, 646, "오늘 브리핑도 핵심 포인트만 2분 내외로 빠르게 전해드립니다.", fnt(36, False), SUB_TXT)
+    draw_text_center(dd, W // 2, 646, "최근 5경기 실전 흐름과 18대 핵심 지표를 알차게 정리해 드립니다.", fnt(36, False), SUB_TXT)
     draw_rounded(dd, (500, 825, 1420, 905), 40, (14, 23, 42), outline=CARD_BORDER, width=2)
     draw_text_center(dd, W // 2, 846, "100% 무료 · 금전 거래 및 사행성 무관 순수 스포츠 데이터", fnt(28, True), MUTED)
     dev_img.save(os.path.join(slide_dir, "slide_00_dev.png"))
@@ -891,9 +1184,8 @@ def render_all_graphics(games, sport, out_dir, slide_dir, logo_dir, thumb_hook):
         draw_text_center(d, 134, 41, f"{sport_kr} {idx+1}/{len(games)}", fnt(30, True), WHITE)
         d.text((244, 41), f"{g['time']} KST · {g['league']}", font=fnt(30, True), fill=SUB_TXT)
 
-        hb_font = fnt(30, True)
-        hbb = d.textbbox((0, 0), g["hook_badge"], font=hb_font)
-        hbw = (hbb[2] - hbb[0]) + 48
+        hb_font, hb_tw = fit_font(d, g["hook_badge"], 920, 30, min_sz=22, bold=True)
+        hbw = hb_tw + 48
         draw_rounded(d, (W - 44 - hbw, 28, W - 44, 90), 16, g["tag_bg"], outline=g.get("tag_border", g["tag_fg"]), width=2)
         draw_text_center(d, int(W - 44 - hbw / 2), 40, g["hook_badge"], hb_font, WHITE)
 
@@ -927,11 +1219,12 @@ def render_all_graphics(games, sport, out_dir, slide_dir, logo_dir, thumb_hook):
             cx0 = 76 + ci * (cw + 20)
             cx1 = cx0 + cw
             draw_rounded(d, (cx0, cy0, cx1, cy1), 20, CARD_DARK, outline=CARD_BORDER, width=2)
-            # 카드 상단 제목 + 우세/판정 배지
-            d.text((cx0 + 22, cy0 + 18), hc["title"], font=fnt(30, True), fill=WHITE)
-            bf = fnt(24, True)
-            bbb = d.textbbox((0, 0), hc["badge"], font=bf)
-            bw = (bbb[2] - bbb[0]) + 30
+            # 카드 상단 제목 + 우세/판정 배지 (절대 겹치지 않도록 자동 폭 맞춤!)
+            bf, b_tw = fit_font(d, hc["badge"], int(cw * 0.44), 24, min_sz=18, bold=True)
+            bw = b_tw + 28
+            max_title_w = cw - 22 - 18 - bw - 14
+            tf_c, _ = fit_font(d, hc["title"], max(140, max_title_w), 30, min_sz=20, bold=True)
+            d.text((cx0 + 22, cy0 + 18), hc["title"], font=tf_c, fill=WHITE)
             draw_rounded(d, (cx1 - 18 - bw, cy0 + 15, cx1 - 18, cy0 + 57), 12, hc["badge_bg"], outline=hc.get("badge_border", hc["badge_fg"]), width=2)
             draw_text_center(d, int(cx1 - 18 - bw / 2), cy0 + 21, hc["badge"], bf, WHITE)
 
@@ -987,7 +1280,9 @@ def render_all_graphics(games, sport, out_dir, slide_dir, logo_dir, thumb_hook):
         for ci, chip in enumerate(g["risk_chips"]):
             cy_c = 814 + ci * 58
             draw_rounded(d, (1292, cy_c, W - 76, cy_c + 48), 12, CARD_SUB, outline=CARD_BORDER, width=1)
-            d.text((1312, cy_c + 7), f"•  {chip}", font=fnt(28, True), fill=WHITE)
+            chip_txt = f"•  {chip}"
+            cf_fn, _ = fit_font(d, chip_txt, (W - 76) - 1312 - 16, 28, min_sz=20, bold=True)
+            d.text((1312, cy_c + 8), chip_txt, font=cf_fn, fill=WHITE)
 
         # 푸터
         d.text((44, 1026), "apexjudge.com  |  금전 거래·사행성 무관 · 100% 무료 순수 스포츠 데이터", font=fnt(24, False), fill=MUTED)
@@ -1087,7 +1382,8 @@ async def build_video(sport, max_games, out_root):
         print("예정된 경기가 없습니다.")
         return
 
-    games = [normalize_game(m, sport, i) for i, m in enumerate(selected)]
+    used_closers = set()
+    games = [normalize_game(m, sport, i, used_closers=used_closers) for i, m in enumerate(selected)]
     date_label = games[0]["date_full"] or datetime.now(KST).strftime("%Y-%m-%d")
     thumb_hook, title_main, alt_titles = generate_curiosity_titles(games, sport, date_label)
     date_label, thumb_path = render_all_graphics(games, sport, out_root, slide_dir, logo_dir, thumb_hook)
