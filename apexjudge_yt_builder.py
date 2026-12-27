@@ -302,7 +302,7 @@ def select_upcoming_games(raw, sport, max_games=5):
         def score_match(m):
             lg = str(m.get("league", ""))
             is_big = 2 if any(k.lower() in lg.lower() for k in big5) else 0
-            r5 = m.get("recent_5g") or {}
+            r5 = (m.get("metrics") or {}).get("recent_5g") or m.get("recent_5g") or {}
             has_r5 = 1 if (isinstance(r5, dict) and r5.get("home") and r5.get("away")) else 0
             vol = m.get("volatility_alert") or {}
             has_vol = 1 if (isinstance(vol, dict) and vol.get("badge_label_ko")) else 0
@@ -587,7 +587,7 @@ def normalize_game(m, sport, idx=0, used_closers=None):
     ppda_obj = met.get("ppda") or {}
     rest_obj = met.get("rest") or {}
     elo_obj = met.get("club_elo") or {}
-    psxg_obj = met.get("goalkeeper_psxg") or met.get("psxg") or {}
+    psxg_obj = met.get("gk_psxg") or met.get("goalkeeper_psxg") or met.get("psxg") or {}
     ce_obj = m.get("counter_exposure") or {}
     ce_h = (ce_obj.get("home") or {}).get("grade_ko", "보통")
     ce_a = (ce_obj.get("away") or {}).get("grade_ko", "보통")
@@ -621,7 +621,7 @@ def normalize_game(m, sport, idx=0, used_closers=None):
     over25 = dc_obj.get("over_2_5", "-")
 
     # 최근 5경기 3대 실전 지표 파싱 (실제 API 키 sot_for/sot_against + sot/sota + raw 폴백 완비)
-    r5 = m.get("recent_5g") or {}
+    r5 = (m.get("metrics") or {}).get("recent_5g") or m.get("recent_5g") or {}
     r5_h = _extract_r5_side(r5, "home")
     r5_a = _extract_r5_side(r5, "away")
     has_r5 = bool(r5_h and r5_a and (
