@@ -215,60 +215,65 @@ def draw_pill(draw, x, y, text, font, bg, fg, pad_x=16, pad_y=7, outline=None):
 def _parse_soccer_utc_ms(m):
     if m.get("utcMs"):
         return int(m["utcMs"])
-    s = str(m.get("kickoff_kst") or m.get("time") or "").strip()
-    if len(s) >= 15:
-        try:
-            dt = datetime.strptime(s[:16], "%Y-%m-%d %H:%M").replace(tzinfo=KST)
-            return int(dt.timestamp() * 1000)
-        except Exception:
-            pass
-    return 0
+    ko_str = str(m.get("kickoff_kst") or m.get("time") or "").strip()
+    if not ko_str:
+        return 0
+    try:
+        date_p, time_p = ko_str.split(" ", 1)
+        y, mo, d = map(int, date_p.split("-"))
+        hh, mm = map(int, time_p.split(":")[:2])
+        dt = datetime(y, mo, d, hh, mm, tzinfo=KST)
+        return int(dt.timestamp() * 1000)
+    except Exception:
+        return 0
 
 
 def select_upcoming_games(raw, sport, max_games=5):
-    matches = raw.get("matches", []) if isinstance(raw, dict) else raw
+    matches = raw if isinstance(raw, list) else raw.get("matches", [])
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-    upcoming = []
-    for m in matches:
-        st = str(m.get("status", "")).upper()
-        if st in ("FINISHED", "FINAL", "FT", "POST", "AET", "PEN"):
-            continue
-        if sport == "soccer":
-            sc = str(m.get("score") or "").strip()
-            if sc and ":" in sc:
-                continue
-            utc_ms = _parse_soccer_utc_ms(m)
-        else:
-            utc_ms = int(m.get("utcMs") or 0)
-        if utc_ms and utc_ms < now_ms - 1800 * 1000:
-            continue
-        m["_utc_ms"] = utc_ms
-        upcoming.append(m)
-    upcoming.sort(key=lambda x: x.get("_utc_ms", 0))
-    if not upcoming:
-        return []
-
-    first_ms = upcoming[0]["_utc_ms"]
-    window_hrs = 36 if sport == "soccer" else 20
-    pool = [m for m in upcoming if m["_utc_ms"] <= first_ms + window_hrs * 3600 * 1000]
-    if len(pool) < min(3, len(upcoming)):
-        pool = upcoming[:max_games]
-
-    if sport == "soccer":
+    if sport == "nba":
+        upcoming = [m for m in matches if (m.get("utcMs") or 0) > now_ms and not m.get("score_raw")]
+        upcoming.sort(key=lambda x: x.get("utcMs", 0))
+        if not upcoming:
+            return []
+        first_ms = upcoming[0]["utcMs"]
+        pool = [m for m in upcoming if m["utcMs"] - first_ms <= 24 * 3600 * 1000]
+        def interest_score(m):
+            shin = float(m.get("shin_h") or 50)
+            mod = float(m.get("model_win_h") or shin)
+            inj = len(m.get("injuries_h") or []) + len(m.get("injuries_a") or [])
+            return abs(shin - mod) * 2.0 + min(inj, 8)
+        selected = sorted(pool, key=interest_score, reverse=True)[:max_games]
+        selected.sort(key=lambda x: x.get("utcMs", 0))
+        return selected
+    else:
+        upcoming = []
+        for m in matches:
+            ms = _parse_soccer_utc_ms(m)
+            st = str(m.get("status") or "").upper()
+            score_obj = m.get("score") or {}
+            final_sc = score_obj.get("final") if isinstance(score_obj, dict) else m.get("score_raw")
+            if ms > now_ms and st in ("PRE", "", "SCHEDULED") and not final_sc:
+                m["_utcMs"] = ms
+                upcoming.append(m)
+        upcoming.sort(key=lambda x: x["_utcMs"])
+        if not upcoming:
+            return []
+        first_ms = upcoming[0]["_utcMs"]
+        pool = [m for m in upcoming if m["_utcMs"] - first_ms <= 48 * 3600 * 1000]
         big5 = ("Premier League", "La Liga", "Bundesliga", "Serie A", "Ligue 1", "UCL", "Champions")
         def score_match(m):
             lg = str(m.get("league", ""))
             is_big = 2 if any(k.lower() in lg.lower() for k in big5) else 0
             r5 = m.get("recent_5g") or {}
-            has_r5 = 1 if (r5.get("home") and r5.get("away")) else 0
+            has_r5 = 1 if (isinstance(r5, dict) and r5.get("home") and r5.get("away")) else 0
             vol = m.get("volatility_alert") or {}
-            has_vol = 1 if vol.get("badge_label_ko") else 0
-            return (-is_big, -has_r5, -has_vol, m.get("_utc_ms", 0))
+            has_vol = 1 if (isinstance(vol, dict) and vol.get("badge_label_ko")) else 0
+            return (-is_big, -has_r5, -has_vol, m.get("_utcMs", 0))
         pool.sort(key=score_match)
-        chosen = pool[:max_games]
-        chosen.sort(key=lambda x: x.get("_utc_ms", 0))
-        return chosen
-    return pool[:max_games]
+        selected = pool[:max_games]
+        selected.sort(key=lambda x: x["_utcMs"])
+        return selected
 
 
 def _judge_r5_luck(pts, xpts):
