@@ -4355,7 +4355,7 @@ def run_pre_kickoff_lineup_sync() -> int:
 
 
 def run_round_briefing_sync() -> bool:
-    """현재 기준 근접 라운드(향후 84시간 내)만 추려 대회·연속 일정 블록별(리그 마감/주말 리그·챔피언스리그·컵대회·A매치)로 명확히 구분해 Gemini 4로 라운드 총평을 AQ1에 자동 기록"""
+    """현재 기준 근접 라운드(향후 84시간 내)만 추려 대회·연속 일정 블록별(리그 마감/주말 리그·챔피언스리그·컵대회·A매치)로 라운드 전체의 거시적 핵심 특징만 요약해 AQ1에 자동 기록"""
     try:
         gc = gspread.service_account(filename=SERVICE_ACCOUNT_FILE)
         sh = gc.open_by_key(SPREADSHEET_ID)
@@ -4373,6 +4373,23 @@ def run_round_briefing_sync() -> bool:
 
     all_upcoming = []
     recent_amatch = False
+
+    def _parse_recent5_diff(cell_val: str):
+        """AY열(최근5G지표) 'sotF/sotA/xg/xga/pts/xpts|...'에서 홈/원정 (pts - xpts) 편차 추출"""
+        diffs = []
+        if not cell_val or "|" not in cell_val:
+            return diffs
+        for side in cell_val.split("|")[:2]:
+            ps = side.strip().split("/")
+            if len(ps) >= 6:
+                try:
+                    pts_v = float(ps[4])
+                    xpts_v = float(ps[5])
+                    if xpts_v > 0:
+                        diffs.append(pts_v - xpts_v)
+                except Exception:
+                    pass
+        return diffs
 
     for r in rows[1:]:
         if len(r) < 5:
@@ -4400,23 +4417,15 @@ def run_round_briefing_sync() -> bool:
                     is_short = True
             except Exception:
                 pass
-            home_nm = r[3].strip() if len(r) > 3 else ""
-            away_nm = r[4].strip() if len(r) > 4 else ""
             try:
                 lam_v = float(r[5]) if len(r) > 5 and r[5] else 0.0
                 mu_v = float(r[6]) if len(r) > 6 and r[6] else 0.0
             except Exception:
                 lam_v, mu_v = 0.0, 0.0
-            try:
-                eh_v = float(r[26]) if len(r) > 26 and r[26] else 0.0
-                ea_v = float(r[27]) if len(r) > 27 and r[27] else 0.0
-            except Exception:
-                eh_v, ea_v = 0.0, 0.0
+            r5_diffs = _parse_recent5_diff(r[50].strip() if len(r) > 50 else "")
             all_upcoming.append({
                 "kdt": kdt, "lg": lg, "cat": cat, "short_rest": is_short, "hrs": hrs_diff,
-                "home": home_nm, "away": away_nm, "xg_sum": round(lam_v + mu_v, 2),
-                "elo_sum": round(eh_v + ea_v, 1), "elo_h": eh_v, "elo_a": ea_v,
-                "rh": rh, "ra": ra
+                "xg_sum": round(lam_v + mu_v, 2), "r5_diffs": r5_diffs,
             })
 
     if not all_upcoming:
@@ -4445,7 +4454,9 @@ def run_round_briefing_sync() -> bool:
                 last_dt_by_cat[c] = x["kdt"]
 
     upcoming = window_matches
+    total_cnt = len(upcoming)
     short_rest_cnt = sum(1 for x in upcoming if x["short_rest"])
+    short_rest_pct = int(round((short_rest_cnt / total_cnt) * 100)) if total_cnt else 0
     days_ko = ["월", "화", "수", "목", "금", "토", "일"]
 
     def _fmt_range(items):
@@ -4487,13 +4498,13 @@ def run_round_briefing_sync() -> bool:
     last_dt = upcoming[-1]["kdt"]
     period_disp = " · ".join([f"{sl} {_fmt_range(its)}" for _, sl, its, _ in labeled_buckets])
     cat_sig = "+".join([f"{fl}:{len(its)}" for fl, _, its, _ in labeled_buckets])
-    period_key = f"{first_dt.strftime('%Y-%m-%d')}~{last_dt.strftime('%Y-%m-%d')}|{cat_sig}#v11"
+    period_key = f"{first_dt.strftime('%Y-%m-%d')}~{last_dt.strftime('%Y-%m-%d')}|{cat_sig}#v12"
     today_str = now.strftime("%Y-%m-%d")
 
-    # 이미 같은 일정·대회 구간(v6)으로 최근 1일 이내 생성된 총평이 AQ1에 있으면 API 호출 스킵
+    # 이미 같은 일정·대회 구간(v12)으로 최근 1일 이내 정상 생성된 총평이 AQ1에 있으면 API 호출 스킵 (폴백 '|FB' 기록은 다음 실행에서 재시도)
     if curr_aq1.startswith("ROUND_BRIEF::"):
         parts = curr_aq1.split("::")
-        if len(parts) >= 4 and parts[1] == period_key:
+        if len(parts) >= 4 and parts[1] == period_key and not parts[1].endswith("|FB"):
             try:
                 gen_dt = datetime.strptime(parts[2], "%Y-%m-%d")
                 if (now.date() - gen_dt.date()).days < 1:
@@ -4501,13 +4512,53 @@ def run_round_briefing_sync() -> bool:
             except Exception:
                 pass
 
-    month = now.month
-    season_ctx = (
-        "시즌 막바지(우승·유럽대항전·강등권 동기부여 격차가 극대화되는 시기)" if month in (4, 5)
-        else ("연말·연초 박싱데이·혹사 일정 구간(체력 누적과 부상 변수 급증)" if month in (12, 1)
-        else ("시즌 초반(전술 적응기·신입생 호흡·승격팀 초반 기세 변수)" if month in (8, 9)
-        else "시즌 중반(상위권 선두 다툼과 중하위권 순위 분수령 구간)"))
-    )
+    # 시즌·시기 특성 (연말연시 박싱데이 구간 정밀 구분)
+    month, day = first_dt.month, first_dt.day
+    is_boxing_day = (month == 12 and day >= 24) or (month == 1 and day <= 5)
+    if is_boxing_day:
+        season_ctx = "박싱데이·연말연시 초밀집 혹사 일정 구간(3~4일 간격 연전으로 체력 누적·로테이션·후반 집중력 저하 변수가 극대화되는 시기)"
+        season_ctx_en = "Boxing Day & New Year congested holiday fixture run where rapid turnaround fatigue, squad rotation, and late-game drop-offs dominate"
+    elif month in (4, 5):
+        season_ctx = "시즌 막바지(우승·유럽대항전·강등권 동기부여 격차가 극대화되는 시기)"
+        season_ctx_en = "season run-in where title, European qualification, and relegation motivation gaps peak"
+    elif month in (12, 1):
+        season_ctx = "겨울철 밀집 일정 및 일부 유럽 리그 동계 휴식기 구간(체력 누적과 부상 변수 증가)"
+        season_ctx_en = "winter fixture congestion and partial European winter break window with rising fatigue and injury risk"
+    elif month in (8, 9):
+        season_ctx = "시즌 초반(전술 적응기·신입생 호흡·승격팀 초반 기세 변수)"
+        season_ctx_en = "early-season phase shaped by tactical adaptation, new signings, and promoted-side energy"
+    else:
+        season_ctx = "시즌 중반(상위권 선두 다툼과 중하위권 순위 분수령 구간)"
+        season_ctx_en = "mid-season stretch where title races and mid-table battles begin to separate"
+
+    # 라운드 전체 거시 지표 집계 (개별 팀명 나열 배제)
+    lg_counts = {}
+    for x in upcoming:
+        lg_name = x["lg"] or "기타"
+        lg_counts[lg_name] = lg_counts.get(lg_name, 0) + 1
+    top_lgs = sorted(lg_counts.items(), key=lambda kv: kv[1], reverse=True)
+    league_summary = " · ".join(f"{k} {v}경기" for k, v in top_lgs[:5])
+    _en_lg_map = {
+        "세리에A": "Serie A", "라리가": "La Liga", "분데스리가": "Bundesliga",
+        "리그앙": "Ligue 1", "챔피언십": "Championship", "에레디비시": "Eredivisie",
+        "프리메이라리가": "Primeira Liga", "챔피언스리그": "UCL", "유로파리그": "UEL",
+        "컨퍼런스리그": "UECL", "FA컵": "FA Cup", "리그컵": "EFL Cup", "코파델레이": "Copa del Rey",
+    }
+    league_summary_en = " · ".join(f"{_en_lg_map.get(k, k)} ({v})" for k, v in top_lgs[:5])
+
+    xg_vals = [x["xg_sum"] for x in upcoming if x["xg_sum"] > 0]
+    avg_xg = round(sum(xg_vals) / len(xg_vals), 2) if xg_vals else 0.0
+    high_xg_cnt = sum(1 for v in xg_vals if v >= 3.0)
+    low_xg_cnt = sum(1 for v in xg_vals if v <= 2.3)
+
+    rebound_cnt = 0
+    bubble_cnt = 0
+    for x in upcoming:
+        for d in x.get("r5_diffs") or []:
+            if d <= -1.8:
+                rebound_cnt += 1
+            elif d >= 1.8:
+                bubble_cnt += 1
 
     bucket_lines = []
     exact_tags = []
@@ -4522,49 +4573,35 @@ def run_round_briefing_sync() -> bool:
 
     if recent_amatch:
         fatigue_ctx = "최근 A매치 직후 구간이므로 국가대표 차출이 많은 구단의 이동 피로·부분 로테이션 변수가 남아 있음"
-    elif short_rest_cnt >= 4:
-        fatigue_ctx = f"72시간 이하 단기 휴식 경기가 총 {short_rest_cnt}경기 포함되어 체력 회복과 로테이션 폭이 핵심 변수임"
+    elif short_rest_cnt >= 3 or short_rest_pct >= 35:
+        fatigue_ctx = f"전체 {total_cnt}경기 중 {short_rest_cnt}경기({short_rest_pct}%)가 72시간 이하 단기 휴식 일정에 걸려 체력 회복과 로테이션 폭이 최대 변수임"
     else:
-        fatigue_ctx = "일정 간격이 비교적 안정적이어서 팀별 기본 전력·상성·부상 변수가 정직하게 반영되는 흐름임"
+        fatigue_ctx = f"72시간 이하 단기 휴식 경기가 {short_rest_cnt}경기로 일정 간격이 비교적 안정적이어서 기본 전력과 최근 흐름이 정직하게 반영되는 구간임"
 
-    # 실전 퀀트 하이라이트 추출 (빅매치·단기휴식·최고 기대득점 화력전)
-    named_upcoming = [x for x in upcoming if x.get("home") and x.get("away")]
-    big_matches = sorted(
-        [x for x in named_upcoming if x.get("elo_h", 0) > 0 and x.get("elo_a", 0) > 0],
-        key=lambda x: x["elo_sum"], reverse=True
-    )[:2]
-    big_str = " · ".join(
-        f"{x['home']} vs {x['away']} ({x['lg']}, Elo {int(round(x['elo_h']))}:{int(round(x['elo_a']))})"
-        for x in big_matches
-    ) if big_matches else "주요 상위권 맞대결 다수"
+    if avg_xg >= 2.85:
+        scoring_ctx = f"라운드 평균 합산 기대득점(xG) {avg_xg:.2f}골(3.0골 이상 다득점 예상 {high_xg_cnt}경기)로 전반적인 공격 템포와 화력전 비중이 높은 편임"
+    elif 0 < avg_xg <= 2.45:
+        scoring_ctx = f"라운드 평균 합산 기대득점(xG) {avg_xg:.2f}골(2.3골 이하 저득점 예상 {low_xg_cnt}경기)로 수비 안정과 선제골 비중이 큰 팽팽한 흐름임"
+    elif avg_xg > 0:
+        scoring_ctx = f"라운드 평균 합산 기대득점(xG) {avg_xg:.2f}골로 공수 밸런스가 균형을 이루며 다득점 예상 경기가 {high_xg_cnt}경기 포함됨"
+    else:
+        scoring_ctx = "라운드 전체 공수 밸런스와 세트피스·전환 효율이 승부를 가르는 흐름임"
 
-    xg_matches = sorted(
-        [x for x in named_upcoming if x.get("xg_sum", 0) > 0],
-        key=lambda x: x["xg_sum"], reverse=True
-    )[:2]
-    xg_str = " · ".join(
-        f"{x['home']} vs {x['away']} (합산 xG {x['xg_sum']:.2f})"
-        for x in xg_matches
-    ) if xg_matches else "다득점 화력전 후보 포함"
-
-    sr_examples = []
-    for x in named_upcoming:
-        if x.get("short_rest"):
-            if x.get("rh", 168) <= 72:
-                sr_examples.append(f"{x['home']}({int(round(x['rh']))}h)")
-            if x.get("ra", 168) <= 72:
-                sr_examples.append(f"{x['away']}({int(round(x['ra']))}h)")
-        if len(sr_examples) >= 3:
-            break
-    sr_ex_str = " · ".join(sr_examples[:3]) if sr_examples else "일정 간격 안정"
+    if rebound_cnt > 0 or bubble_cnt > 0:
+        recent5_ctx = f"최근 5경기 기대승점(xPts) 대비 불운 반등 신호 {rebound_cnt}개 팀 · 고평가 거품 주의 신호 {bubble_cnt}개 팀이 혼재해 순위표 착시 점검이 필요함"
+    else:
+        recent5_ctx = "최근 5경기 실전 폼과 기대득점(xG) 추세의 일관성을 중심으로 흐름을 읽어야 하는 구간임"
 
     headline = ""
     bullets = []
     headline_en = ""
     bullets_en = []
-    briefing_models = ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
+    briefing_models = []
+    for _m in ["gemini-2.5-flash-lite", "gemini-2.5-flash"] + list(GEMINI_MODEL_CHAIN):
+        if _m not in briefing_models and _m not in _EXHAUSTED_GEMINI_MODELS:
+            briefing_models.append(_m)
 
-    if GEMINI_API_KEY:
+    if GEMINI_API_KEY and not _ALL_GEMINI_DISABLED:
         if len(labeled_buckets) >= 2:
             tag_rule = (
                 f"각 대회 블록마다 핵심 포인트 1개씩(총 {len(labeled_buckets)}개)을 작성하세요. "
@@ -4572,28 +4609,29 @@ def run_round_briefing_sync() -> bool:
             )
         else:
             tag_rule = (
-                f"단일 대회({exact_tags[0]}) 구간이므로 핵심 관전 포인트 3개를 작성하세요. "
+                f"단일 대회({exact_tags[0]}) 구간이므로 라운드 전체의 핵심 특징 3개를 작성하세요. "
                 f"첫 번째 포인트 맨 앞에만 '{exact_tags[0]} '를 붙이고, 두 번째와 세 번째 포인트는 태그 없이 "
-                f"각각 '빅매치·전술 흐름'과 '체력·기대득점(xG) 변수' 관점으로 구체적이고 실속 있게 작성하세요."
+                f"각각 '일정·체력·로테이션 특징'과 '라운드 득점 템포(xG)·최근 5경기 폼 편차 흐름' 관점으로 전체적인 윤곽만 짚어 작성하세요."
             )
         prompt = (
             f"당신은 한국 축구 데이터 분석 플랫폼 '경기판단 챌린지(ApexJudge)'의 수석 에디터입니다.\n"
-            f"아래 이번 라운드의 실제 경기 데이터(빅매치·단기휴식·기대득점 xG)를 바탕으로, 독자가 경기를 보기 전에 읽으면 실질적 도움이 되는 고품격 라운드 총평을 작성하세요.\n\n"
-            f"[현재 라운드 대회별 일정 ({period_disp}, 총 {len(upcoming)}경기)]\n"
+            f"아래 이번 라운드의 거시적 일정·리그 구성·체력·기대득점(xG)·최근 5경기 폼 집계 데이터를 바탕으로, "
+            f"독자가 이번 주간 라운드의 전체 성격과 핵심 변수를 한눈에 파악할 수 있는 라운드 총평을 작성하세요.\n\n"
+            f"[현재 라운드 대회별 일정 ({period_disp}, 총 {total_cnt}경기)]\n"
             f"{buckets_ctx_str}\n\n"
-            f"[실제 라운드 핵심 데이터]\n"
-            f"- 주요 빅매치(ClubElo 상위): {big_str}\n"
-            f"- 최고 기대득점 화력전(xG 상위): {xg_str}\n"
-            f"- 72시간 이하 단기휴식 팀 예시: {sr_ex_str} (총 {short_rest_cnt}경기)\n"
-            f"- 일정·체력 흐름: {fatigue_ctx}\n"
-            f"- 시즌 시기 특성: {season_ctx}\n\n"
+            f"[이번 라운드 거시 핵심 지표]\n"
+            f"- 시즌·시기 특성: {season_ctx}\n"
+            f"- 진행 리그 구성: {league_summary}\n"
+            f"- 체력·일정 밀도: {fatigue_ctx}\n"
+            f"- 라운드 득점 흐름: {scoring_ctx}\n"
+            f"- 최근 5경기 폼 편차: {recent5_ctx}\n\n"
             f"[엄격한 작성 규칙]\n"
             f"1) {tag_rule}\n"
-            f"2) 제목(headline)은 공백 포함 20~38자 이내의 자연스럽고 완결된 한글 명사구(예: '리버풀·토트넘 빅매치와 박싱데이 단기휴식 변수')로 작성하세요. 절대 글자 수에 맞춰 단어나 음절 중간을 자르지 마세요.\n"
-            f"3) 모든 한글 문장은 맞춤법·띄어쓰기·조사를 완벽하게 검수하고, 반드시 마침표(.)로 깔끔하게 끝맺으세요. 오탈자(예: '저사' 등) 절대 금지.\n"
-            f"4) 구단명은 한국 축구 팬에게 익숙한 자연스러운 한글 구단명(예: 리버풀·토트넘·AC 밀란·아스널)으로 표기하고, 영문 버전에는 공식 영문 구단명을 쓰세요.\n"
-            f"5) 챔피언스리그는 '리그 페이즈'로 표기하고 절대 '조별리그'라고 쓰지 마세요. '베팅', '배당', '도박', '마킹' 표현은 절대 금지합니다.\n"
-            f"6) 각 포인트는 75~115자 분량으로 구체적인 팀명·수치(단기휴식 경기 수·합산 xG 등)를 녹여 알차게 작성하고, 동일한 내용의 자연스러운 영문 버전(headline_en, bullets_en; 태그는 [UCL · ...] / [Europa · ...] / [League · ...] 형태)도 함께 작성하세요.\n"
+            f"2) 특정 구단명이나 개별 경기 대진(예: A팀 vs B팀)은 절대 언급하거나 나열하지 마세요. 오직 이번 라운드 전체의 특징(시기 특성·진행 리그·체력 밀도·평균 득점 흐름·최근 5경기 편차 등)만 총평으로 압축하세요.\n"
+            f"3) 제목(headline)은 공백 포함 20~36자 이내의 자연스럽고 완결된 한글 명사구(예: '박싱데이 초밀집 연전과 체력·로테이션 분수령')로 작성하세요. 단어 중간을 자르지 마세요.\n"
+            f"4) 모든 한글 문장은 맞춤법·띄어쓰기·조사를 완벽하게 검수하고, 반드시 마침표(.)로 깔끔하게 끝맺으세요. 뻔한 원론(예: '체력 회복과 홈 원정 밸런스가 결과를 가릅니다')을 피하고 이번 주간의 구체적 시기·집계 특징을 살리세요.\n"
+            f"5) 챔피언스리그는 '리그 페이즈'로 표기하고 절대 '조별리그'라고 쓰지 마세요. '베팅', '배당', '도박', '토토', '마킹', '픽', '수익' 표현은 절대 금지합니다.\n"
+            f"6) 각 포인트는 70~110자 분량으로 간결하고 밀도 있게 작성하고, 동일한 내용의 자연스러운 영문 버전(headline_en, bullets_en; 태그는 [League · ...] / [UCL · ...] / [Europa · ...] / [Cup · ...] 형태, 영문에도 특정 구단명 금지)도 함께 작성하세요.\n"
             f"7) 쉼표(,)·줄바꿈·마크다운 없이 아래 JSON 1개만 출력하세요.\n"
             f'   {{"headline": "완결된 한글 제목", "bullets": ["한글 포인트1.", "한글 포인트2.", "한글 포인트3."], "headline_en": "Complete concise English headline", "bullets_en": ["English bullet 1.", "English bullet 2.", "English bullet 3."]}}'
         )
@@ -4601,6 +4639,7 @@ def run_round_briefing_sync() -> bool:
             t = (
                 str(s or "").replace(",", "·").replace("::", " ").replace("||", " ")
                 .replace("베팅", "판단").replace("배당", "시장 지수").replace("마킹", "판단")
+                .replace("도박", "경기").replace("토토", "경기")
                 .replace("조별리그", "리그 페이즈").replace("집중력 저사", "집중력 저하").strip()
             )
             if t and t[-1] not in ".!?":
@@ -4616,7 +4655,15 @@ def run_round_briefing_sync() -> bool:
         for model_name in briefing_models:
             try:
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={GEMINI_API_KEY}"
-                rb_cfg = {"temperature": 0.3, "maxOutputTokens": 2000}
+                rb_cfg = {
+                    "temperature": 0.3,
+                    "maxOutputTokens": 3072,
+                    "responseMimeType": "application/json",
+                }
+                if model_name == "gemini-2.5-flash":
+                    rb_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+                elif "gemini-4" in model_name or "3.8" in model_name:
+                    rb_cfg["thinkingConfig"] = {"thinkingLevel": "low"}
                 payload = {
                     "contents": [{"parts": [{"text": prompt}]}],
                     "generationConfig": rb_cfg,
@@ -4632,7 +4679,8 @@ def run_round_briefing_sync() -> bool:
                     raw_txt = ""
                     for cand in data.get("candidates", []):
                         for part in cand.get("content", {}).get("parts", []):
-                            raw_txt += part.get("text", "")
+                            if isinstance(part, dict) and not part.get("thought"):
+                                raw_txt += part.get("text", "")
                     m_json = re.search(r"\{[\s\S]*\}", raw_txt)
                     if m_json:
                         obj = json.loads(m_json.group(0))
@@ -4647,6 +4695,8 @@ def run_round_briefing_sync() -> bool:
                             headline_en, bullets_en = cand_hl_en, cand_b_en
                             print(f"[라운드 총평] {model_name} 생성 성공 ({cat_sig}) -> {headline}")
                             break
+                else:
+                    print(f"[라운드 총평] {model_name} HTTP {resp.status_code}")
             except Exception as e:
                 print(f"[라운드 총평] {model_name} 실패: {e}")
                 continue
@@ -4663,59 +4713,99 @@ def run_round_briefing_sync() -> bool:
         "A매치": "Int'l",
         "컵대회": "Cup",
         "5대 리그": "Top 5 Leagues",
+        "리그 경기": "League",
+        "리그 마감": "League Closing",
         "정규 리그": "League",
     }
 
+    used_fallback = False
     if not headline:
+        used_fallback = True
         cat_names = " · ".join([fl for fl, _, _, _ in labeled_buckets])
-        headline = f"{cat_names} · 대회별 체력·동기부여 핵심 변수 주목"
+        if is_boxing_day:
+            headline = f"박싱데이 연말연시 연전 · {cat_names} 체력·로테이션 핵심 구간"
+        elif recent_amatch:
+            headline = f"A매치 직후 {cat_names} · 이동 피로와 로테이션 변수 주목"
+        elif short_rest_cnt >= 3 or short_rest_pct >= 35:
+            headline = f"{cat_names} · 단기휴식 {short_rest_cnt}경기 밀집 일정 변수"
+        else:
+            headline = f"{cat_names} · 라운드 득점 흐름과 최근 5경기 폼 점검"
         bullets = []
-        for fl, _, its, is_tail in labeled_buckets:
+        if len(labeled_buckets) >= 2:
+            for fl, _, its, is_tail in labeled_buckets:
+                r_str = _fmt_range(its)
+                sr_b = sum(1 for x in its if x["short_rest"])
+                if fl == "챔피언스리그":
+                    bullets.append(f"[{fl} · {r_str}] 리그 페이즈 {len(its)}경기(단기휴식 {sr_b}경기)로 원정 피로와 로테이션 폭이 핵심 변수입니다.")
+                elif fl == "유럽대항전":
+                    bullets.append(f"[{fl} · {r_str}] 주중 유럽대항전 {len(its)}경기(단기휴식 {sr_b}경기)로 체력 분배와 홈·원정 격차가 뚜렷합니다.")
+                elif fl == "A매치":
+                    bullets.append(f"[{fl} · {r_str}] 국가대표 소집 {len(its)}경기로 짧은 조직력 점검과 장거리 이동 변수가 크게 작용합니다.")
+                elif fl == "컵대회":
+                    bullets.append(f"[{fl} · {r_str}] 토너먼트 {len(its)}경기 일정으로 주전 로테이션 폭과 홈 집중력이 이변 변수가 됩니다.")
+                elif is_tail:
+                    bullets.append(f"[{fl} · {r_str}] 주말 라운드 잔여 {len(its)}경기로 순위 경쟁 동기부여와 홈 어드밴티지가 정직하게 반영됩니다.")
+                elif is_boxing_day:
+                    bullets.append(f"[{fl} · {r_str}] 박싱데이·연말연시 연전 {len(its)}경기(단기휴식 {sr_b}경기)가 이어져 체력 누적과 후반 집중력이 핵심입니다.")
+                else:
+                    bullets.append(f"[{fl} · {r_str}] 총 {len(its)}경기 중 단기휴식 {sr_b}경기가 포함되어 일정 밀도와 최근 5경기 흐름 점검이 중요합니다.")
+        else:
+            fl, _, its, is_tail = labeled_buckets[0]
             r_str = _fmt_range(its)
-            if fl == "챔피언스리그":
-                bullets.append(f"[{fl} · {r_str}] 리그 페이즈 중후반 순위 경쟁이 치열해지며 원정 피로와 스쿼드 로테이션 폭이 핵심 변수입니다.")
-            elif fl == "유럽대항전":
-                bullets.append(f"[{fl} · {r_str}] 주중 유럽대항전 원정 일정에 따른 체력 분배와 홈·원정 전력 격차가 핵심 변수입니다.")
-            elif fl == "A매치":
-                bullets.append(f"[{fl} · {r_str}] 국가대표 소집 일정은 짧은 조직력 훈련과 장거리 이동 변수가 크게 작용합니다.")
-            elif fl == "컵대회":
-                bullets.append(f"[{fl} · {r_str}] 단판 토너먼트 특성상 로테이션 폭과 하위 리그 팀의 홈 집중력이 이변 변수가 됩니다.")
-            elif is_tail:
-                bullets.append(f"[{fl} · {r_str}] 주말 리그 라운드 마지막 잔여 경기로 순위 경쟁 동기부여와 홈 어드밴티지가 정직하게 반영됩니다.")
+            if is_boxing_day:
+                bullets.append(f"[{fl} · {r_str}] 박싱데이·연말연시 초밀집 일정 속 {league_summary} 중심으로 총 {total_cnt}경기가 펼쳐집니다.")
             else:
-                bullets.append(f"[{fl} · {r_str}] 정규 리그 라운드는 체력 회복 상태와 최근 5경기 흐름·홈 원정 밸런스가 결과를 가릅니다.")
+                bullets.append(f"[{fl} · {r_str}] {league_summary} 중심으로 총 {total_cnt}경기가 예정되어 있으며 {season_ctx.split('(')[0].strip()} 흐름입니다.")
+            if short_rest_cnt >= 3 or short_rest_pct >= 35:
+                bullets.append(f"전체 {total_cnt}경기 중 {short_rest_cnt}경기({short_rest_pct}%)가 72시간 이하 단기 휴식 구간에 걸려 스쿼드 로테이션과 후반 체력 관리가 승부를 가릅니다.")
+            else:
+                bullets.append(f"72시간 이하 단기 휴식 경기가 {short_rest_cnt}경기로 일정 간격이 비교적 안정적이어서 팀별 기본 전력과 전술 상성이 정직하게 드러납니다.")
+            if avg_xg > 0 and (rebound_cnt > 0 or bubble_cnt > 0):
+                bullets.append(f"라운드 평균 합산 기대득점은 {avg_xg:.2f}골이며 최근 5경기 기대승점 대비 불운 반등 신호 {rebound_cnt}건·거품 주의 {bubble_cnt}건이 포착돼 내용 기반 점검이 중요합니다.")
+            elif avg_xg > 0:
+                bullets.append(f"라운드 평균 합산 기대득점은 {avg_xg:.2f}골(3.0골 이상 다득점 예상 {high_xg_cnt}경기)로 전반적인 공격 템포와 수비 안정성을 함께 살펴야 합니다.")
+            else:
+                bullets.append("최근 5경기 실전 경기력과 기대득점(xG) 추세의 괴리를 중심으로 순위표 착시를 걸러내는 접근이 유효합니다.")
 
     if not headline_en or not bullets_en:
         en_cat_names = " · ".join([_en_cat_map.get(fl, fl) for fl, _, _, _ in labeled_buckets])
-        headline_en = f"{en_cat_names} · Key Fatigue & Motivation Edges to Watch"
+        if is_boxing_day:
+            headline_en = f"Boxing Day Fixture Congestion · {en_cat_names} Rotation & Fatigue Test"
+        else:
+            headline_en = f"{en_cat_names} · Round Tempo·Fatigue & Last-5 Form Overview"
         bullets_en = []
-        for fl, _, its, is_tail in labeled_buckets:
+        if len(labeled_buckets) >= 2:
+            for fl, _, its, is_tail in labeled_buckets:
+                r_en = _to_en_range(_fmt_range(its))
+                fl_en = _en_cat_map.get(fl, fl)
+                sr_b = sum(1 for x in its if x["short_rest"])
+                bullets_en.append(f"[{fl_en} · {r_en}] {len(its)} scheduled fixtures ({sr_b} with <=72h short rest) make rotation depth and recovery decisive.")
+        else:
+            fl, _, its, _ = labeled_buckets[0]
             r_en = _to_en_range(_fmt_range(its))
             fl_en = _en_cat_map.get(fl, fl)
-            if fl == "챔피언스리그":
-                bullets_en.append(f"[{fl_en} · {r_en}] Tightening League Phase standings make away fatigue and squad rotation decisive factors.")
-            elif fl == "유럽대항전":
-                bullets_en.append(f"[{fl_en} · {r_en}] Midweek European travel fatigue and home-away strength gaps drive key matchup edges.")
-            elif fl == "A매치":
-                bullets_en.append(f"[{fl_en} · {r_en}] Short national-team prep windows and long-haul travel fatigue heavily shape outcomes.")
-            elif fl == "컵대회":
-                bullets_en.append(f"[{fl_en} · {r_en}] Knockout rotation depth and underdog home intensity create elevated upset potential.")
-            elif is_tail:
-                bullets_en.append(f"[{fl_en} · {r_en}] Closing weekend fixtures tend to reflect table motivation and home advantage cleanly.")
+            if is_boxing_day:
+                bullets_en.append(f"[{fl_en} · {r_en}] Dense Boxing Day & New Year schedule featuring {total_cnt} fixtures led by {league_summary_en}.")
             else:
-                bullets_en.append(f"[{fl_en} · {r_en}] Rest recovery, last-5 momentum, and home-away balance are the primary league separators.")
+                bullets_en.append(f"[{fl_en} · {r_en}] {total_cnt} upcoming fixtures led by {league_summary_en} during the {season_ctx_en.split(' where ')[0]}.")
+            bullets_en.append(f"{short_rest_cnt} of {total_cnt} matches ({short_rest_pct}%) involve <=72h turnaround fatigue putting squad rotation and late-game focus in the spotlight.")
+            if avg_xg > 0:
+                bullets_en.append(f"Round average combined xG sits at {avg_xg:.2f} with {rebound_cnt} last-5 unlucky rebound signals and {bubble_cnt} overperformance flags to monitor.")
+            else:
+                bullets_en.append("Tracking last-5 underlying xG and xPts trends helps separate sustainable form from surface table noise.")
 
+    save_period_key = f"{period_key}|FB" if used_fallback else period_key
     ko_payload = f"{headline}||" + "||".join(bullets)
     en_payload = f"{headline_en}||" + "||".join(bullets_en)
-    aq1_val = f"ROUND_BRIEF::{period_key}::{today_str}::{period_disp}::{ko_payload}<<EN>>{en_payload}"
+    aq1_val = f"ROUND_BRIEF::{save_period_key}::{today_str}::{period_disp}::{ko_payload}<<EN>>{en_payload}"
     try:
         ws.update(range_name="AQ1", values=[[aq1_val]], value_input_option="RAW")
-        print(f"[라운드 총평 완료] AQ1 업데이트 ({period_disp} | {cat_sig}) -> {headline}")
+        mode_tag = "폴백(다음 실행 재시도)" if used_fallback else "Gemini AI"
+        print(f"[라운드 총평 완료/{mode_tag}] AQ1 업데이트 ({period_disp} | {cat_sig}) -> {headline}")
         return True
     except Exception as e:
         print(f"[라운드 총평 저장 오류] {e}")
         return False
-
 
 SOCCER_ODDS_SPORTS = [
     "soccer_epl",
