@@ -474,12 +474,41 @@ def normalize_game(m, sport, idx=0, used_closers=None):
             strong = ko_h if net_h >= net_a else ko_a
             s1 = f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}, 시즌 순효율 마진에서 {tts_clean(strong)} 쪽 체급 우위가 분명하지만 세부 슈팅 상성을 꼭 뜯어봐야 하는 경기입니다."
 
-        # 문장 2: 유효 야투율(eFG%) 공수 30팀 순위 비교
+        # 문장 2: 유효 야투율(eFG%) 공수 밸런스 비교 (공격 + 상대 슈팅 허용 수비 종합 판단)
         if efg_h and efg_a and opp_efg_h and opp_efg_a:
-            efg_dom = ko_h if efg_h >= efg_a else ko_a
+            efg_diff = efg_h - efg_a          # 양수면 홈 공격 우위
+            def_diff = opp_efg_a - opp_efg_h  # 양수면 홈 수비(허용률 낮음) 우위
+            net_diff = (efg_h - opp_efg_h) - (efg_a - opp_efg_a)
+            rk_efg_h, rk_efg_a = rk_h.get("efg"), rk_a.get("efg")
+            rk_opp_h, rk_opp_a = rk_h.get("opp_efg"), rk_a.get("opp_efg")
+
+            if abs(net_diff) < 1.8 and abs(efg_diff) < 2.0 and abs(def_diff) < 2.0:
+                if (rk_efg_h or 15) >= 20 and (rk_efg_a or 15) >= 20:
+                    s2_tail = "양 팀 모두 슈팅 지표가 하위권에서 큰 차이가 나지 않아, 당일 야투 컨디션이 승부를 가를 전망입니다."
+                else:
+                    s2_tail = "양 팀의 공수 슈팅 지표가 팽팽하게 맞물려 있어 당일 슛 감각과 수비 집중력 싸움이 될 전망입니다."
+            elif abs(def_diff) >= 2.0 and (efg_diff * def_diff <= 0 or abs(def_diff) >= abs(efg_diff) * 1.5):
+                def_dom = ko_h if def_diff > 0 else ko_a
+                def_rk = rk_opp_h if def_diff > 0 else rk_opp_a
+                off_dom = ko_h if efg_diff > 0 else ko_a
+                rk_txt = f"리그 {def_rk}위로 " if def_rk and def_rk <= 5 else ""
+                if def_dom != off_dom and abs(efg_diff) >= 0.2:
+                    s2_tail = f"공격 효율은 {i_ga(tts_clean(off_dom))} 근소하게 앞서지만, 상대 슈팅 허용에서 {i_ga(tts_clean(def_dom))} {rk_txt}수비 억지력이 뚜렷해 전체 공수 슈팅 밸런스는 {i_ga(tts_clean(def_dom))} 한 수 위입니다."
+                else:
+                    s2_tail = f"특히 상대 슈팅 허용에서 {i_ga(tts_clean(def_dom))} {rk_txt}수비 억지력이 크게 앞서 전체 공수 슈팅 밸런스에서 우위를 점합니다."
+            elif efg_diff * def_diff > 0 and abs(net_diff) >= 1.8:
+                dom = ko_h if net_diff > 0 else ko_a
+                s2_tail = f"공격 효율과 슈팅 허용 수비 모두에서 {i_ga(tts_clean(dom))} 앞서며 전체 슈팅 밸런스가 뚜렷하게 우세합니다."
+            elif abs(efg_diff) >= 2.0:
+                off_dom = ko_h if efg_diff > 0 else ko_a
+                s2_tail = f"슈팅 공격 효율에서 {i_ga(tts_clean(off_dom))} 뚜렷한 우위를 보이며 야투 완성도에서 앞서고 있습니다."
+            else:
+                dom = ko_h if net_diff >= 0 else ko_a
+                s2_tail = f"공수 슈팅 밸런스를 종합하면 {i_ga(tts_clean(dom))} 근소하게 앞서는 흐름입니다."
+
             s2 = (
                 f"먼저 슈팅 공격 효율을 보면 {i_ga(tts_clean(ko_h))} {efg_h:.1f}퍼센트, {i_ga(tts_clean(ko_a))} {efg_a:.1f}퍼센트이고, "
-                f"상대 슈팅 허용은 각각 {opp_efg_h:.1f}퍼센트와 {opp_efg_a:.1f}퍼센트로 {tts_clean(efg_dom)} 쪽 야투 완성도가 돋보입니다."
+                f"상대 슈팅 허용은 각각 {opp_efg_h:.1f}퍼센트와 {opp_efg_a:.1f}퍼센트입니다. {s2_tail}"
             )
         else:
             s2 = f"두 팀의 시즌 공격 효율과 수비 억지력을 비교하면 페인트존 마무리와 야투 성공률에서 승부처가 갈립니다."
@@ -1616,15 +1645,16 @@ def _synth_gemini_tts(text, out_mp3, api_key, voice_name="Charon"):
 
 
 async def synth_tts(text, out_mp3, voice="ko-KR-HyunsuMultilingualNeural", rate="+6%"):
+    cleaned = tts_clean(text)
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if api_key:
         try:
-            _synth_gemini_tts(text, out_mp3, api_key)
+            _synth_gemini_tts(cleaned, out_mp3, api_key)
             return
         except Exception as e:
             print(f"[Gemini TTS 폴백 -> edge-tts] {e}")
     import edge_tts
-    comm = edge_tts.Communicate(tts_clean(text), voice=voice, rate=rate)
+    comm = edge_tts.Communicate(cleaned, voice=voice, rate=rate)
     await comm.save(out_mp3)
 
 
