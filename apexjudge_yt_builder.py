@@ -120,6 +120,10 @@ def tts_clean(text):
     t = str(text or "")
     t = re.sub(r"\bUtd\b", "유나이티드", t, flags=re.I)
     t = re.sub(r"\bFC\b", "", t, flags=re.I)
+    t = t.replace("18대 핵심 지표", "열여덟 개 핵심 지표").replace("18대 AI 퀀트 지표", "열여덟 개 에이아이 퀀트 지표")
+    t = t.replace("18대 지표", "열여덟 개 핵심 지표").replace("18대", "열여덟 개")
+    t = t.replace("리그 30팀 순위", "리그 전체 삼십 개 팀 순위").replace("30팀 리그 순위", "삼십 개 팀 리그 순위")
+    t = t.replace("30팀 순효율 순위", "삼십 개 팀 순효율 순위").replace("30팀 순위", "삼십 개 팀 순위").replace("30팀", "삼십 개 팀")
     t = t.replace("NBA", "엔비에이").replace("EPL", "이피엘").replace("UCL", "챔피언스리그")
     t = t.replace("xG", "기대득점").replace("xPTS", "기대승점").replace("PSxG", "골키퍼 선방 마진")
     t = t.replace("eFG%", "실효 야투율").replace("3P%", "3점 성공률").replace("OPP", "상대 허용")
@@ -179,7 +183,9 @@ def fetch_json(url):
 def get_logo(url, cache_dir, key):
     if not url:
         return None
-    p = os.path.join(cache_dir, f"{re.sub(r'[^a-zA-Z0-9_-]', '_', str(key))}.png")
+    import hashlib
+    h = hashlib.md5(f"{key}|{url}".encode("utf-8")).hexdigest()[:12]
+    p = os.path.join(cache_dir, f"{re.sub(r'[^a-zA-Z0-9_-]', '_', str(key))}_{h}.png")
     if not os.path.exists(p):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
@@ -273,8 +279,14 @@ def select_upcoming_games(raw, sport, max_games=5):
         upcoming.sort(key=lambda x: x.get("utcMs", 0))
         if not upcoming:
             return []
-        first_ms = upcoming[0]["utcMs"]
-        pool = [m for m in upcoming if m["utcMs"] - first_ms <= 24 * 3600 * 1000]
+        def _nba_kst_date(m):
+            t_str = str(m.get("time_kst") or m.get("date_kst") or "").strip()
+            if len(t_str) >= 10 and t_str[4] == "-" and t_str[7] == "-":
+                return t_str[:10]
+            return datetime.fromtimestamp((m.get("utcMs") or 0) / 1000.0, tz=KST).strftime("%Y-%m-%d")
+
+        first_date = _nba_kst_date(upcoming[0])
+        pool = [m for m in upcoming if _nba_kst_date(m) == first_date]
         def interest_score(m):
             shin = float(m.get("shin_h") or 50)
             mod = float(m.get("model_win_h") or shin)
@@ -522,6 +534,8 @@ def normalize_game(m, sport, idx=0, used_closers=None):
                 "h_val": fmt_rk(efg_h, "%", rk_h.get("efg")),
                 "a_val": fmt_rk(efg_a, "%", rk_a.get("efg")),
                 "sub": "상대 허용 OPP eFG%",
+                "sub_prefix": "허용 ",
+                "sub_col": ROSE,
                 "h_sub": fmt_rk(opp_efg_h, "%", rk_h.get("opp_efg")),
                 "a_sub": fmt_rk(opp_efg_a, "%", rk_a.get("opp_efg")),
                 "badge": "슈팅 공수",
@@ -532,6 +546,8 @@ def normalize_game(m, sport, idx=0, used_closers=None):
                 "h_val": fmt_rk(tp_h, "%", rk_h.get("tp_pct")),
                 "a_val": fmt_rk(tp_a, "%", rk_a.get("tp_pct")),
                 "sub": "상대 3점 허용 OPP 3P%",
+                "sub_prefix": "허용 ",
+                "sub_col": ROSE,
                 "h_sub": fmt_rk(opp_tp_h, "%", rk_h.get("opp_tp_pct")),
                 "a_sub": fmt_rk(opp_tp_a, "%", rk_a.get("opp_tp_pct")),
                 "badge": "외곽 충돌",
@@ -542,6 +558,8 @@ def normalize_game(m, sport, idx=0, used_closers=None):
                 "h_val": f"{net_h:+.1f}" + (f" ({rk_h['netrtg']}위)" if rk_h.get("netrtg") else ""),
                 "a_val": f"{net_a:+.1f}" + (f" ({rk_a['netrtg']}위)" if rk_a.get("netrtg") else ""),
                 "sub": "경기 속도 (Pace)",
+                "sub_prefix": "속도 ",
+                "sub_col": (125, 211, 252),
                 "h_sub": fmt_rk(pace_h, "", rk_h.get("pace")),
                 "a_sub": fmt_rk(pace_a, "", rk_a.get("pace")),
                 "badge": f"총점 {m.get('total_line', '-')}",
@@ -1459,26 +1477,44 @@ def render_all_graphics(games, sport, out_dir, slide_dir, logo_dir, thumb_hook):
             draw_rounded(d, (cx1 - 18 - bw, cy0 + 15, cx1 - 18, cy0 + 57), 12, hc["badge_bg"], outline=hc.get("badge_border", hc["badge_fg"]), width=2)
             draw_text_center(d, int(cx1 - 18 - bw / 2), cy0 + 21, hc["badge"], bf, WHITE)
 
-            # 홈 팀 대형 수치 박스
+            # 홈 팀 대형 수치 박스 (우측 허용/속도 텍스트 대형화 + 허용 붉은색 차별화 + 겹침 방지)
             draw_rounded(d, (cx0 + 18, cy0 + 74, cx1 - 18, cy0 + 196), 16, CARD_SUB)
-            d.text((cx0 + 34, cy0 + 86), f"[홈] {g['ko_h']}", font=fnt(26, True), fill=EMERALD)
+            sub_pref = hc.get("sub_prefix", "허용 ")
+            sub_col = hc.get("sub_col", ROSE)
+            h_lbl = f"[홈] {g['ko_h']}"
             if hc.get("h_tag"):
-                draw_text_right(d, cx1 - 34, cy0 + 86, hc["h_tag"], font=fnt(26, True), fill=hc.get("h_tag_col", YELLOW))
+                htf, _ = fit_font(d, h_lbl, int(cw * 0.50), 26, min_sz=20, bold=True)
+                d.text((cx0 + 30, cy0 + 86), h_lbl, font=htf, fill=EMERALD)
+                draw_text_right(d, cx1 - 30, cy0 + 86, hc["h_tag"], font=fnt(26, True), fill=hc.get("h_tag_col", YELLOW))
             elif hc.get("h_sub"):
-                draw_text_right(d, cx1 - 34, cy0 + 86, f"허용 {hc['h_sub']}", font=fnt(23, True), fill=SUB_TXT)
+                sub_txt_h = f"{sub_pref}{hc['h_sub']}"
+                sf_h, sw_h = fit_font(d, sub_txt_h, int(cw * 0.54), 28, min_sz=22, bold=True)
+                htf, _ = fit_font(d, h_lbl, max(120, cw - 76 - sw_h), 26, min_sz=19, bold=True)
+                d.text((cx0 + 30, cy0 + 86), h_lbl, font=htf, fill=EMERALD)
+                draw_text_right(d, cx1 - 30, cy0 + 84, sub_txt_h, font=sf_h, fill=sub_col)
+            else:
+                d.text((cx0 + 30, cy0 + 86), h_lbl, font=fnt(26, True), fill=EMERALD)
             val_font_h = fnt(36, True)
             vbb = d.textbbox((0, 0), hc["h_val"], font=val_font_h)
-            if (vbb[2] - vbb[0]) > (cw - 68):
+            if (vbb[2] - vbb[0]) > (cw - 64):
                 val_font_h = fnt(31, True)
-            d.text((cx0 + 34, cy0 + 132), hc["h_val"], font=val_font_h, fill=WHITE)
+            d.text((cx0 + 30, cy0 + 134), hc["h_val"], font=val_font_h, fill=WHITE)
 
             # 원정 팀 대형 수치 박스
             draw_rounded(d, (cx0 + 18, cy0 + 210, cx1 - 18, cy0 + 332), 16, CARD_SUB)
-            d.text((cx0 + 34, cy0 + 222), f"[원정] {g['ko_a']}", font=fnt(26, True), fill=BLUE)
+            a_lbl = f"[원정] {g['ko_a']}"
             if hc.get("a_tag"):
-                draw_text_right(d, cx1 - 34, cy0 + 222, hc["a_tag"], font=fnt(26, True), fill=hc.get("a_tag_col", YELLOW))
+                atf, _ = fit_font(d, a_lbl, int(cw * 0.50), 26, min_sz=20, bold=True)
+                d.text((cx0 + 30, cy0 + 222), a_lbl, font=atf, fill=BLUE)
+                draw_text_right(d, cx1 - 30, cy0 + 222, hc["a_tag"], font=fnt(26, True), fill=hc.get("a_tag_col", YELLOW))
             elif hc.get("a_sub"):
-                draw_text_right(d, cx1 - 34, cy0 + 222, f"허용 {hc['a_sub']}", font=fnt(23, True), fill=SUB_TXT)
+                sub_txt_a = f"{sub_pref}{hc['a_sub']}"
+                sf_a, sw_a = fit_font(d, sub_txt_a, int(cw * 0.54), 28, min_sz=22, bold=True)
+                atf, _ = fit_font(d, a_lbl, max(120, cw - 76 - sw_a), 26, min_sz=19, bold=True)
+                d.text((cx0 + 30, cy0 + 222), a_lbl, font=atf, fill=BLUE)
+                draw_text_right(d, cx1 - 30, cy0 + 220, sub_txt_a, font=sf_a, fill=sub_col)
+            else:
+                d.text((cx0 + 30, cy0 + 222), a_lbl, font=fnt(26, True), fill=BLUE)
             val_font_a = fnt(36, True)
             vbb2 = d.textbbox((0, 0), hc["a_val"], font=val_font_a)
             if (vbb2[2] - vbb2[0]) > (cw - 68):
@@ -1588,7 +1624,7 @@ async def synth_tts(text, out_mp3, voice="ko-KR-HyunsuMultilingualNeural", rate=
         except Exception as e:
             print(f"[Gemini TTS 폴백 -> edge-tts] {e}")
     import edge_tts
-    comm = edge_tts.Communicate(text, voice=voice, rate=rate)
+    comm = edge_tts.Communicate(tts_clean(text), voice=voice, rate=rate)
     await comm.save(out_mp3)
 
 
