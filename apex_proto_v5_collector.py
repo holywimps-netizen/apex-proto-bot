@@ -623,18 +623,25 @@ def apply_soccer_ai_v3_residuals(
     gk_adj = _clamp(gk_diff * 0.035, -0.012, 0.012)
     tac_delta = _clamp(counter_adj + gk_adj, -0.022, 0.022)
 
-    # 3) 6축 변수 수치화: 단기 휴식 피로 + 팀 이슈 주전 결장 (캡 ±3.0%p)
+    # 3) 6축 변수 수치화: ClubElo 스쿼드 뎁스 차등 단기 휴식 피로 + 팀 이슈 주전 결장 (캡 ±3.2%p)
+    # - 빅클럽(Elo≥1820, 로테이션 뎁스 풍부): 피로 감점 0.5배 축소 (홈 -0.6%p / 원정 +0.8%p)
+    # - 중위권(1680≤Elo<1820, 표준 스쿼드): 피로 감점 1.0배 (홈 -1.2%p / 원정 +1.6%p)
+    # - 중하위권(Elo<1680, 얇은 스쿼드): 피로 감점 1.4배 가중 (홈 -1.7%p / 원정 +2.2%p)
     rh = float(h_stats.get("rest_hours", 168.0))
     ra = float(a_stats.get("rest_hours", 168.0))
+    elo_h_v = float(h_stats.get("elo", 1700.0))
+    elo_a_v = float(a_stats.get("elo", 1700.0))
+    depth_mult_h = 0.50 if elo_h_v >= 1820.0 else (1.40 if elo_h_v < 1680.0 else 1.00)
+    depth_mult_a = 0.50 if elo_a_v >= 1820.0 else (1.40 if elo_a_v < 1680.0 else 1.00)
     rest_adj = 0.0
     if rh <= 72.0:
-        rest_adj -= 0.012
+        rest_adj -= 0.012 * depth_mult_h
     elif rh <= 80.0:
-        rest_adj -= 0.006
+        rest_adj -= 0.006 * depth_mult_h
     if ra <= 72.0:
-        rest_adj += 0.016
+        rest_adj += 0.016 * depth_mult_a
     elif ra <= 80.0:
-        rest_adj += 0.008
+        rest_adj += 0.008 * depth_mult_a
 
     def _count_issue_hits(seg: str) -> int:
         s = (seg or "").strip()
@@ -650,7 +657,7 @@ def apply_soccer_ai_v3_residuals(
         a_seg = parts[1] if len(parts) >= 2 else ""
         inj_adj = _clamp((_count_issue_hits(a_seg) - _count_issue_hits(h_seg)) * 0.006, -0.018, 0.018)
 
-    var_delta = _clamp(rest_adj + inj_adj, -0.030, 0.030)
+    var_delta = _clamp(rest_adj + inj_adj, -0.032, 0.032)
 
     # 4) 최종 방향 잔차 통합 [안 B 공격 차별화] (안전 캡 ±11.0%p)
     net_delta = _clamp(r5_delta + tac_delta + var_delta, -0.110, 0.110)
