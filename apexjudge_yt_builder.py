@@ -11,11 +11,14 @@ ApexJudge (경기판단 챌린지) 주간 유튜브 자동 영상 생성기 v2.0
 
 import argparse
 import asyncio
+import base64
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.request
 from datetime import datetime, timezone, timedelta
 from io import BytesIO
@@ -28,6 +31,8 @@ API_URLS = {
     "nba": "https://apexjudge.com/api/nba/matches",
     "soccer": "https://apexjudge.com/api/soccer/matches",
 }
+NBA_API = API_URLS["nba"]
+SOCCER_API = API_URLS["soccer"]
 
 NBA_KO = {
     "Atlanta Hawks": "애틀랜타", "Boston Celtics": "보스턴", "Brooklyn Nets": "브루클린",
@@ -315,7 +320,7 @@ def select_upcoming_games(raw, sport, max_games=5):
         if not upcoming:
             return []
         first_ms = upcoming[0]["_utcMs"]
-        pool = [m for m in upcoming if m["_utcMs"] - first_ms <= 48 * 3600 * 1000]
+        pool = [m for m in upcoming if m["_utcMs"] - first_ms <= 18 * 3600 * 1000]  # v4.1: 하루 경기 단위(주중 새벽 분리 + 주말 토밤~일새벽 묶음)
         big5 = ("Premier League", "La Liga", "Bundesliga", "Serie A", "Ligue 1", "UCL", "Champions")
         def score_match(m):
             lg = str(m.get("league", ""))
@@ -688,9 +693,7 @@ def normalize_game(m, sport, idx=0, used_closers=None):
             "gap": gap, "fav_name": fav_name, "fav_shin": fav_shin, "fav_mod": fav_mod,
             "story_priority": priority,
             "story_type": "gap" if gap >= 6.0 else ("fatigue" if fat else "rank"),
-            "script_a": s1,
-            "script_b": " ".join([x for x in [s2, s3, s4, s5] if x]),
-            "script_a": s1,
+        "script_a": s1,
         "script_b": " ".join([x for x in [s2, s3, s4, s5] if x]),
         "script": f"{s1} {s2} {s3} {s4} {s5}",
         }
@@ -1144,6 +1147,8 @@ def normalize_game(m, sport, idx=0, used_closers=None):
         "r5_xg_h": xg5_h, "r5_xga_h": xga5_h, "r5_xg_a": xg5_a, "r5_xga_a": xga5_a,
         "story_priority": priority,
         "story_type": story_type,
+        "script_a": s1,
+        "script_b": " ".join([x for x in [s2, s3, s4, s5] if x]),
         "script": f"{s1} {s2} {s3} {s4} {s5}",
     }
 
@@ -2096,6 +2101,7 @@ async def synth_tts(text, out_mp3, voice="ko-KR-HyunsuMultilingualNeural", rate=
             return
         except Exception as e:
             print(f"[TTS] Gemini TTS 폴백 -> edge-tts ({e})")
+    import edge_tts
     clean = tts_clean(text)
     comm = edge_tts.Communicate(clean, voice, rate=rate)
     await comm.save(out_mp3)
