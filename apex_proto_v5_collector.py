@@ -632,8 +632,18 @@ def apply_soccer_ai_v3_residuals(
     ra = float(a_stats.get("rest_hours", 168.0))
     elo_h_v = float(h_stats.get("elo", 1700.0))
     elo_a_v = float(a_stats.get("elo", 1700.0))
-    depth_mult_h = 0.50 if elo_h_v >= 1820.0 else (1.40 if elo_h_v < 1680.0 else 1.00)
-    depth_mult_a = 0.50 if elo_a_v >= 1820.0 else (1.40 if elo_a_v < 1680.0 else 1.00)
+    def _rest_depth_mult(my_elo: float, opp_elo: float) -> float:
+        if my_elo >= 1820.0:
+            # 빅클럽 맞대결은 베스트11 필수(1.0배), 중하위권 상대는 뎁스 완충(0.5배)
+            return 1.00 if opp_elo >= 1820.0 else 0.50
+        if my_elo >= 1680.0:
+            # 중위권이 확실한 하위권(+120p↑) 상대 시 0.75배 완화, 그 외 1.0배
+            return 0.75 if (my_elo - opp_elo) >= 120.0 else 1.00
+        # 하위권(얇은 스쿼드): 동체급/상위권 상대 1.4배, 예외적 하위권 내 +120p↑ 우위 시 1.0배
+        return 1.00 if (my_elo - opp_elo) >= 120.0 else 1.40
+
+    depth_mult_h = _rest_depth_mult(elo_h_v, elo_a_v)
+    depth_mult_a = _rest_depth_mult(elo_a_v, elo_h_v)
     rest_adj = 0.0
     if rh <= 72.0:
         rest_adj -= 0.012 * depth_mult_h
