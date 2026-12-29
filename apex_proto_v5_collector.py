@@ -644,15 +644,18 @@ def apply_soccer_ai_v3_residuals(
 
     depth_mult_h = _rest_depth_mult(elo_h_v, elo_a_v)
     depth_mult_a = _rest_depth_mult(elo_a_v, elo_h_v)
+    # 오늘 홈/원정 2단계 이동 피로 계수 (v4.17.22: 원정 강행군 1.20배 강화, 홈 단기 휴식 0.80배 완화)
+    HOME_REST_MULT = 0.80
+    AWAY_REST_MULT = 1.20
     rest_adj = 0.0
     if rh <= 72.0:
-        rest_adj -= 0.012 * depth_mult_h
+        rest_adj -= 0.012 * depth_mult_h * HOME_REST_MULT
     elif rh <= 80.0:
-        rest_adj -= 0.006 * depth_mult_h
+        rest_adj -= 0.006 * depth_mult_h * HOME_REST_MULT
     if ra <= 72.0:
-        rest_adj += 0.016 * depth_mult_a
+        rest_adj += 0.016 * depth_mult_a * AWAY_REST_MULT
     elif ra <= 80.0:
-        rest_adj += 0.008 * depth_mult_a
+        rest_adj += 0.008 * depth_mult_a * AWAY_REST_MULT
 
     # 팀 이슈 결장 보정은 0%p (시장 Shin 선반영 중복 제거)
     var_delta = _clamp(rest_adj, -0.025, 0.025)
