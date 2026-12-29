@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 from datetime import datetime, timezone, timedelta
 from io import BytesIO
@@ -2067,8 +2068,26 @@ def render_shorts_graphics(games, sport, date_label, thumb_hook, short_dir, logo
     s3.convert("RGB").save(os.path.join(short_dir, "short_03_cta.png"), quality=95)
 
 
-def _synth_gemini_tts(text, out_mp3, api_key, voice_name="Charon"):
-    clean_text = tts_clean(text)
+def _split_tts_chunks(clean_text, max_len=210):
+    """긴 나레이션 문단을 문장 단위로 2개 이하 짧은 청크로 분할해 Gemini TTS 타임아웃 방지"""
+    if len(clean_text) <= max_len:
+        return [clean_text]
+    sents = [s.strip() for s in re.split(r'(?<=[.?!다요])\s+', clean_text) if s.strip()]
+    if len(sents) <= 1:
+        return [clean_text]
+    chunks, cur = [], ""
+    for s in sents:
+        if cur and len(cur) + len(s) + 1 > max_len:
+            chunks.append(cur)
+            cur = s
+        else:
+            cur = f"{cur} {s}".strip() if cur else s
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def _synth_gemini_tts_once(clean_text, out_mp3, api_key, voice_name="Charon"):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key={api_key}"
     payload = {
         "contents": [{"parts": [{"text": f"한국어 스포츠 데이터 분석 아나운서처럼 차분하고 신뢰감 있게 또박또박 읽어주세요:\n{clean_text}"}]}],
@@ -2078,19 +2097,59 @@ def _synth_gemini_tts(text, out_mp3, api_key, voice_name="Charon"):
         }
     }
     req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    b64_audio = data["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]
-    pcm_path = out_mp3 + ".pcm"
-    with open(pcm_path, "wb") as f:
-        f.write(base64.b64decode(b64_audio))
-    subprocess.run([
-        "ffmpeg", "-y", "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", pcm_path,
-        "-af", "atempo=1.08,loudnorm=I=-16:TP=-1.5:LRA=11",
-        "-c:a", "libmp3lame", "-b:a", "192k", "-ar", "44100", "-ac", "2", out_mp3
-    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    if os.path.exists(pcm_path):
-        os.remove(pcm_path)
+    last_err = None
+    for attempt in range(1, 4):
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            b64_audio = data["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]
+            pcm_path = out_mp3 + ".pcm"
+            with open(pcm_path, "wb") as f:
+                f.write(base64.b64decode(b64_audio))
+            subprocess.run([
+                "ffmpeg", "-y", "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", pcm_path,
+                "-af", "atempo=1.08,loudnorm=I=-16:TP=-1.5:LRA=11",
+                "-c:a", "libmp3lame", "-b:a", "192k", "-ar", "44100", "-ac", "2", out_mp3
+            ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if os.path.exists(pcm_path):
+                os.remove(pcm_path)
+            return
+        except Exception as e:
+            last_err = e
+            if attempt < 3:
+                wait_s = attempt * 3
+                print(f"[TTS] Gemini TTS 재시도 {attempt}/3 ({e}) -> {wait_s}초 대기")
+                time.sleep(wait_s)
+    raise last_err
+
+
+def _synth_gemini_tts(text, out_mp3, api_key, voice_name="Charon"):
+    clean_text = tts_clean(text)
+    chunks = _split_tts_chunks(clean_text, max_len=210)
+    if len(chunks) == 1:
+        _synth_gemini_tts_once(chunks[0], out_mp3, api_key, voice_name=voice_name)
+        return
+    part_paths = []
+    try:
+        for idx, ch in enumerate(chunks):
+            pp = f"{out_mp3}.part{idx}.mp3"
+            _synth_gemini_tts_once(ch, pp, api_key, voice_name=voice_name)
+            part_paths.append(pp)
+            time.sleep(0.6)
+        list_p = out_mp3 + ".list.txt"
+        with open(list_p, "w", encoding="utf-8") as lf:
+            for pp in part_paths:
+                lf.write(f"file '{pp}'\n")
+        subprocess.run([
+            "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_p,
+            "-c:a", "libmp3lame", "-b:a", "192k", "-ar", "44100", "-ac", "2", out_mp3
+        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if os.path.exists(list_p):
+            os.remove(list_p)
+    finally:
+        for pp in part_paths:
+            if os.path.exists(pp):
+                os.remove(pp)
 
 
 async def synth_tts(text, out_mp3, voice="ko-KR-HyunsuMultilingualNeural", rate="+6%"):
@@ -2098,13 +2157,29 @@ async def synth_tts(text, out_mp3, voice="ko-KR-HyunsuMultilingualNeural", rate=
     if api_key:
         try:
             _synth_gemini_tts(text, out_mp3, api_key)
+            await asyncio.sleep(0.6)
             return
         except Exception as e:
             print(f"[TTS] Gemini TTS 폴백 -> edge-tts ({e})")
     import edge_tts
     clean = tts_clean(text)
-    comm = edge_tts.Communicate(clean, voice, rate=rate)
-    await comm.save(out_mp3)
+    voices = []
+    for v in (voice, "ko-KR-InJoonNeural", "ko-KR-SunHiNeural"):
+        if v not in voices:
+            voices.append(v)
+    last_err = None
+    for v in voices:
+        for attempt in range(1, 3):
+            try:
+                comm = edge_tts.Communicate(clean, v, rate=rate)
+                await comm.save(out_mp3)
+                await asyncio.sleep(0.6)
+                return
+            except Exception as e:
+                last_err = e
+                print(f"[TTS] edge-tts ({v}) 재시도 {attempt}/2 ({e})")
+                await asyncio.sleep(2.5 * attempt)
+    raise last_err
 
 
 def get_dur(audio_path):
