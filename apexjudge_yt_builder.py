@@ -1518,7 +1518,8 @@ def render_all_graphics(games, sport, out_dir, slide_dir, logo_dir, thumb_hook):
     draw_rounded(dd, (290, 470, 1630, 740), 28, CARD_DARK, outline=CARD_BORDER, width=2)
     draw_text_center(dd, W // 2, 520, "개발자 브리핑 안내", fnt(34, True), accent)
     draw_text_center(dd, W // 2, 588, "모든 경기 지표가 AI 데이터로 분석되는 만큼,", fnt(36, False), WHITE)
-    draw_text_center(dd, W // 2, 646, "최근 5경기 실전 흐름과 18대 핵심 지표를 알차게 정리해 드립니다.", fnt(36, False), SUB_TXT)
+    dev_sub = "18대 핵심 지표와 30팀 순위, 결장·일정 변수를 알차게 정리해 드립니다." if is_nba else "최근 5경기 실전 흐름과 18대 핵심 지표를 알차게 정리해 드립니다."
+    draw_text_center(dd, W // 2, 646, dev_sub, fnt(36, False), SUB_TXT)
     draw_rounded(dd, (500, 825, 1420, 905), 40, (14, 23, 42), outline=CARD_BORDER, width=2)
     draw_text_center(dd, W // 2, 846, "100% 무료 · 금전 거래 및 사행성 무관 순수 스포츠 데이터", fnt(28, True), MUTED)
     dev_img.save(os.path.join(slide_dir, "slide_00_dev.png"))
@@ -1670,13 +1671,21 @@ def render_all_graphics(games, sport, out_dir, slide_dir, logo_dir, thumb_hook):
     draw_rounded(od, (660, 140, 1260, 214), 37, accent_deep)
     draw_text_center(od, W // 2, 156, "APEXJUDGE · 경기판단 챌린지", fnt(34, True), WHITE)
     draw_text_center(od, W // 2, 266, "데이터로 스포츠를 읽는 가장 빠른 방법", fnt(58, True), WHITE)
-    draw_text_center(od, W // 2, 354, "전체 18대 지표 · 최근 5G 실전 폼 · 결장 브리핑 100% 무료 공개", fnt(34, False), SUB_TXT)
+    outro_sub = "전체 18대 지표 · 30팀 리그 순위 · 결장 브리핑 100% 무료 공개" if is_nba else "전체 18대 지표 · 최근 5G 실전 폼 · 결장 브리핑 100% 무료 공개"
+    draw_text_center(od, W // 2, 354, outro_sub, fnt(34, False), SUB_TXT)
 
-    feats = [
-        ("18대 AI 퀀트 지표", "축구·NBA 18대 지표 & 30팀 순위\n100% 무료 실시간 갱신", BLUE),
-        ("최근 5G · 6축 경보", "거품·불운 반등 팀 판별\n일정 피로·결장 변수 한눈에 체크", YELLOW),
-        ("100% 무료 · 순수 데이터", "금전 거래·사행성 완전 무관\n순수 스포츠 데이터 연구소", EMERALD),
-    ]
+    if is_nba:
+        feats = [
+            ("18대 AI 퀀트 지표", "NBA 18대 핵심 지표 & 30팀 순위\n100% 무료 실시간 갱신", BLUE),
+            ("6축 변수 경보", "B2B·4일 3경기 일정 피로\n실시간 결장·로테이션 한눈에 체크", YELLOW),
+            ("100% 무료 · 순수 데이터", "금전 거래·사행성 완전 무관\n순수 스포츠 데이터 연구소", EMERALD),
+        ]
+    else:
+        feats = [
+            ("18대 AI 퀀트 지표", "유럽 축구 18대 지표 & 리그 데이터\n100% 무료 실시간 갱신", BLUE),
+            ("최근 5G · 6축 경보", "거품·불운 반등 팀 판별\n일정 피로·결장 변수 한눈에 체크", YELLOW),
+            ("100% 무료 · 순수 데이터", "금전 거래·사행성 완전 무관\n순수 스포츠 데이터 연구소", EMERALD),
+        ]
     for i, (ft, fd, col) in enumerate(feats):
         x0 = 150 + i * 560
         draw_rounded(od, (x0, 460, x0 + 500, 690), 22, CARD_DARK, outline=CARD_BORDER, width=2)
@@ -2121,7 +2130,10 @@ async def build_video(sport, max_games, out_root):
         uf.write("※ 본 영상은 스포츠 경기 데이터 분석 및 관전 정보 제공을 목적으로 합니다.\n")
         uf.write(f"#{sport_kr.replace(' ', '')} #스포츠데이터 #AI분석 #경기판단챌린지 #ApexJudge\n\n")
         uf.write("[고정 댓글]\n")
-        uf.write("오늘 다룬 경기들의 전체 18대 AI 퀀트 지표와 최근 5경기 실전 데이터·결장 브리핑은 아래에서 100% 무료로 보실 수 있습니다!\n")
+        if sport == "nba":
+            uf.write("오늘 다룬 경기들의 전체 18대 AI 퀀트 지표와 30팀 리그 순위·실시간 결장 브리핑은 아래에서 100% 무료로 보실 수 있습니다!\n")
+        else:
+            uf.write("오늘 다룬 경기들의 전체 18대 AI 퀀트 지표와 최근 5경기 실전 데이터·결장 브리핑은 아래에서 100% 무료로 보실 수 있습니다!\n")
         uf.write("👉 https://apexjudge.com\n")
         uf.write("※ 경기판단 챌린지는 금전 거래나 사행성과 전혀 무관한 100% 무료 순수 AI 스포츠 데이터 분석 사이트입니다.\n\n")
         uf.write("============================================================\n")
