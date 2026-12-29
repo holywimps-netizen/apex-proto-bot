@@ -569,12 +569,12 @@ def apply_soccer_ai_v3_residuals(
     issues_raw: str = "",
     weather_raw: str = "",
 ) -> Tuple[float, float, float]:
-    """[축구 AI 승률 v3 통합 모델]
-    실증 검증된 20:80 교정 기준선(시장 Shin 80% + 딕슨-콜스 20%) 위에
-    ① 최근 5경기 승점 vs xPts 평균회귀 & xGD·SOT 폼
-    ② 전술 상성(PPDA×Field Tilt 역습 노출 + GK PSxG±)
-    ③ 6축 변수 수치화(단기 휴식 피로 + 팀 이슈 결장 + 기상/컵대회 변동성 수축)
-    를 안전 캡(±5.5%p) 내에서 반영합니다.
+    """[축구 AI 승률 v3.2 통합 모델 — 85:15 + 60:20:20 안 B]
+    실증 검증된 85:15 기준선(시장 Shin 85% + 딕슨-콜스 15%) 위에
+    ① 최근 5경기 3대 지표(승점 vs xPts · 5G xGD · 5G SOT): 캡 ±7.5%p (비중 60%)
+    ② 전술 상성(하이 라인 역습 노출 + GK PSxG±): 캡 ±2.5%p (비중 20%)
+    ③ 6축 변수 수치화(ClubElo 체급별 차등 휴식 피로 단독, 팀 이슈 결장 0%p 중복 제거): 캡 ±2.5%p (비중 20%)
+    를 통합 안전 캡(±11.0%p)과 기상/컵대회 변동성 수축 내에서 반영합니다.
     """
     def _clamp(v: float, lo: float, hi: float) -> float:
         return max(lo, min(hi, v))
@@ -608,7 +608,7 @@ def apply_soccer_ai_v3_residuals(
             sot_adj = _clamp(sot_diff * 0.0085, -0.030, 0.030)
         r5_delta = _clamp(reg_adj + xgd_adj + sot_adj, -0.075, 0.075)
 
-    # 2) 전술·해석 상성: 하이 라인 역습 노출 충돌 + GK 선방 마진(PSxG±) (캡 ±2.2%p)
+    # 2) 전술·해석 상성 (비중 20%, 캡 ±2.5%p): 하이 라인 역습 노출 충돌 + GK 선방 마진(PSxG±)
     ppda_h = float(h_stats.get("ppda", 11.5))
     ppda_a = float(a_stats.get("ppda", 11.5))
     ft_h = float(h_stats.get("field_tilt", 0.5))
@@ -616,14 +616,15 @@ def apply_soccer_ai_v3_residuals(
     ft_a_pct = 100.0 - ft_h_pct
     counter_adj = 0.0
     if ppda_h < 9.5 and ft_h_pct >= 55.0 and ppda_a >= 11.5 and mu_adj >= 1.05:
-        counter_adj -= 0.010
+        counter_adj -= 0.012
     if ppda_a < 9.5 and ft_a_pct >= 55.0 and ppda_h >= 11.5 and lam_adj >= 1.05:
-        counter_adj += 0.010
+        counter_adj += 0.012
     gk_diff = float(h_stats.get("gk_psxg_pm", 0.0)) - float(a_stats.get("gk_psxg_pm", 0.0))
-    gk_adj = _clamp(gk_diff * 0.035, -0.012, 0.012)
-    tac_delta = _clamp(counter_adj + gk_adj, -0.022, 0.022)
+    gk_adj = _clamp(gk_diff * 0.040, -0.014, 0.014)
+    tac_delta = _clamp(counter_adj + gk_adj, -0.025, 0.025)
 
-    # 3) 6축 변수 수치화: ClubElo 스쿼드 뎁스 차등 단기 휴식 피로 + 팀 이슈 주전 결장 (캡 ±3.2%p)
+    # 3) 6축 변수 수치화 (비중 20%, 캡 ±2.5%p): ClubElo 스쿼드 뎁스 차등 단기 휴식 피로 단독 반영
+    # - 팀 이슈/주전 결장은 시장 Shin에 이미 선반영되어 이중 반영(Double-counting) 방지를 위해 0%p 제거 (6축 경보 배지로만 표시)
     # - 빅클럽(Elo≥1820, 로테이션 뎁스 풍부): 피로 감점 0.5배 축소 (홈 -0.6%p / 원정 +0.8%p)
     # - 중위권(1680≤Elo<1820, 표준 스쿼드): 피로 감점 1.0배 (홈 -1.2%p / 원정 +1.6%p)
     # - 중하위권(Elo<1680, 얇은 스쿼드): 피로 감점 1.4배 가중 (홈 -1.7%p / 원정 +2.2%p)
@@ -643,21 +644,8 @@ def apply_soccer_ai_v3_residuals(
     elif ra <= 80.0:
         rest_adj += 0.008 * depth_mult_a
 
-    def _count_issue_hits(seg: str) -> int:
-        s = (seg or "").strip()
-        if not s or "특이 결장 보고 없음" in s or "결장 보고 없음" in s or "정상 가동" in s:
-            return 0
-        hits = re.findall(r"(결장|부상|출전정지|징계|퇴장|이탈|명단\s*제외|Out|Suspended|Injured)", s, flags=re.I)
-        return min(3, len(hits))
-
-    inj_adj = 0.0
-    if issues_raw:
-        parts = issues_raw.split("||")
-        h_seg = parts[0] if len(parts) >= 1 else ""
-        a_seg = parts[1] if len(parts) >= 2 else ""
-        inj_adj = _clamp((_count_issue_hits(a_seg) - _count_issue_hits(h_seg)) * 0.006, -0.018, 0.018)
-
-    var_delta = _clamp(rest_adj + inj_adj, -0.032, 0.032)
+    # 팀 이슈 결장 보정은 0%p (시장 Shin 선반영 중복 제거)
+    var_delta = _clamp(rest_adj, -0.025, 0.025)
 
     # 4) 최종 방향 잔차 통합 [안 B 공격 차별화] (안전 캡 ±11.0%p)
     net_delta = _clamp(r5_delta + tac_delta + var_delta, -0.110, 0.110)
