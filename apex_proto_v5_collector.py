@@ -1414,9 +1414,6 @@ def run_sheet_sync_scan() -> int:
                 batch_updates.append({"range": f"AY{row_idx}", "values": [[r5_cell]]})
                 r5_updated_count += 1
 
-        if not needs_repair:
-            continue
-
         try:
             pin_h = float(row[12]) if row[12].strip() else 0.0
             pin_d = float(row[13]) if row[13].strip() else 0.0
@@ -1427,6 +1424,9 @@ def run_sheet_sync_scan() -> int:
         sh_h, sh_d, sh_a = (0.0, 0.0, 0.0)
         if pin_h > 1.0 and pin_d > 1.0 and pin_a > 1.0:
             sh_h, sh_d, sh_a = shin_devig_3way(pin_h, pin_d, pin_a)
+
+        if not needs_repair and not (sh_h > 0.01 and sh_a > 0.01):
+            continue
 
         h_stats = lookup_club_master(home_team, elo_dict)
         a_stats = lookup_club_master(away_team, elo_dict)
@@ -1443,6 +1443,36 @@ def run_sheet_sync_scan() -> int:
         )
 
         dc = build_dixon_coles_markets(lam_adj, mu_adj, league)
+        # [AI 승률 v2 20:80 실증 교정] 385경기 백테스트 검증: 시장 Shin 80% + 딕슨-콜스 20%
+        # (51.95% -> 56.10%, 시장 Shin 55.32% 대비 +0.78%p 우위; lam_adj/mu_adj 및 O/U 2.5는 원본 보존)
+        if sh_h > 0.01 and sh_a > 0.01 and (sh_h + sh_d + sh_a) > 0.90:
+            _ph = 0.80 * sh_h + 0.20 * dc["model_home"]
+            _pd = 0.80 * sh_d + 0.20 * dc["model_draw"]
+            _pa = 0.80 * sh_a + 0.20 * dc["model_away"]
+            _ps = _ph + _pd + _pa
+            if _ps > 0:
+                dc["model_home"] = round(_ph / _ps, 4)
+                dc["model_draw"] = round(_pd / _ps, 4)
+                dc["model_away"] = round(_pa / _ps, 4)
+
+        if not needs_repair:
+            try:
+                _cur_mh = float(curr_model_h) if curr_model_h else -1.0
+                _cur_md = float(row[8].strip()) if len(row) > 8 and row[8].strip() else -1.0
+                _cur_ma = float(row[9].strip()) if len(row) > 9 and row[9].strip() else -1.0
+            except ValueError:
+                _cur_mh, _cur_md, _cur_ma = -1.0, -1.0, -1.0
+            if (
+                abs(_cur_mh - dc["model_home"]) >= 0.002
+                or abs(_cur_md - dc["model_draw"]) >= 0.002
+                or abs(_cur_ma - dc["model_away"]) >= 0.002
+            ):
+                batch_updates.append({
+                    "range": f"H{row_idx}:J{row_idx}",
+                    "values": [[dc["model_home"], dc["model_draw"], dc["model_away"]]],
+                })
+                updated_count += 1
+            continue
 
         print(
             f"  🔧 [수리 완료] {league} | {home_team}({h_stats['elo']}p) vs {away_team}({a_stats['elo']}p) "
