@@ -579,16 +579,16 @@ def apply_soccer_ai_v3_residuals(
     def _clamp(v: float, lo: float, hi: float) -> float:
         return max(lo, min(hi, v))
 
-    # 0) 20:80 검증 기준선
-    bh = 0.80 * sh_h + 0.20 * dc_h
-    bd = 0.80 * sh_d + 0.20 * dc_d
-    ba = 0.80 * sh_a + 0.20 * dc_a
+    # 0) 85:15 실증 최적 기준선 (385G 백테스트 55.84% 최고점)
+    bh = 0.85 * sh_h + 0.15 * dc_h
+    bd = 0.85 * sh_d + 0.15 * dc_d
+    ba = 0.85 * sh_a + 0.15 * dc_a
     bs = bh + bd + ba
     if bs <= 0:
         return round(dc_h, 4), round(dc_d, 4), round(dc_a, 4)
     bh, bd, ba = bh / bs, bd / bs, ba / bs
 
-    # 1) 예측 우위: 최근 5경기 폼 + 승점 vs xPts(운/실력 괴리) 평균회귀
+    # 1) 예측 우위 [안 B 5G 집중 강화]: 최근 5경기 승점 vs xPts 평균회귀 + 5G xGD + 5G SOT 마진 (캡 ±7.5%p)
     r5_delta = 0.0
     if h_r5 is not None and a_r5 is not None:
         sf_h, sa_h, xg_h, xga_h, pts_h, xpts_h, _ = h_r5
@@ -597,18 +597,18 @@ def apply_soccer_ai_v3_residuals(
         if pts_h is not None and xpts_h is not None and pts_a is not None and xpts_a is not None:
             luck_h = float(pts_h) - float(xpts_h)
             luck_a = float(pts_a) - float(xpts_a)
-            reg_adj = _clamp(((luck_a - luck_h) / 5.0) * 0.015, -0.015, 0.015)
+            reg_adj = _clamp(((luck_a - luck_h) / 5.0) * 0.042, -0.042, 0.042)
         xgd_adj = 0.0
         if xg_h is not None and xga_h is not None and xg_a is not None and xga_a is not None:
             xgd_diff = (float(xg_h) - float(xga_h)) - (float(xg_a) - float(xga_a))
-            xgd_adj = _clamp(xgd_diff * 0.008, -0.012, 0.012)
+            xgd_adj = _clamp(xgd_diff * 0.025, -0.040, 0.040)
         sot_adj = 0.0
         if sf_h is not None and sa_h is not None and sf_a is not None and sa_a is not None:
             sot_diff = (float(sf_h) - float(sa_h)) - (float(sf_a) - float(sa_a))
-            sot_adj = _clamp(sot_diff * 0.0025, -0.008, 0.008)
-        r5_delta = _clamp(reg_adj + xgd_adj + sot_adj, -0.025, 0.025)
+            sot_adj = _clamp(sot_diff * 0.0085, -0.030, 0.030)
+        r5_delta = _clamp(reg_adj + xgd_adj + sot_adj, -0.075, 0.075)
 
-    # 2) 전술·해석 상성: 하이 라인 역습 노출 충돌 + GK 선방 마진(PSxG±)
+    # 2) 전술·해석 상성: 하이 라인 역습 노출 충돌 + GK 선방 마진(PSxG±) (캡 ±2.2%p)
     ppda_h = float(h_stats.get("ppda", 11.5))
     ppda_a = float(a_stats.get("ppda", 11.5))
     ft_h = float(h_stats.get("field_tilt", 0.5))
@@ -616,25 +616,25 @@ def apply_soccer_ai_v3_residuals(
     ft_a_pct = 100.0 - ft_h_pct
     counter_adj = 0.0
     if ppda_h < 9.5 and ft_h_pct >= 55.0 and ppda_a >= 11.5 and mu_adj >= 1.05:
-        counter_adj -= 0.008
+        counter_adj -= 0.010
     if ppda_a < 9.5 and ft_a_pct >= 55.0 and ppda_h >= 11.5 and lam_adj >= 1.05:
-        counter_adj += 0.008
+        counter_adj += 0.010
     gk_diff = float(h_stats.get("gk_psxg_pm", 0.0)) - float(a_stats.get("gk_psxg_pm", 0.0))
-    gk_adj = _clamp(gk_diff * 0.030, -0.010, 0.010)
-    tac_delta = _clamp(counter_adj + gk_adj, -0.018, 0.018)
+    gk_adj = _clamp(gk_diff * 0.035, -0.012, 0.012)
+    tac_delta = _clamp(counter_adj + gk_adj, -0.022, 0.022)
 
-    # 3) 6축 변수 수치화: 단기 휴식 피로 + 팀 이슈 주전 결장
+    # 3) 6축 변수 수치화: 단기 휴식 피로 + 팀 이슈 주전 결장 (캡 ±3.0%p)
     rh = float(h_stats.get("rest_hours", 168.0))
     ra = float(a_stats.get("rest_hours", 168.0))
     rest_adj = 0.0
     if rh <= 72.0:
-        rest_adj -= 0.010
+        rest_adj -= 0.012
     elif rh <= 80.0:
-        rest_adj -= 0.005
+        rest_adj -= 0.006
     if ra <= 72.0:
-        rest_adj += 0.014
+        rest_adj += 0.016
     elif ra <= 80.0:
-        rest_adj += 0.007
+        rest_adj += 0.008
 
     def _count_issue_hits(seg: str) -> int:
         s = (seg or "").strip()
@@ -648,12 +648,12 @@ def apply_soccer_ai_v3_residuals(
         parts = issues_raw.split("||")
         h_seg = parts[0] if len(parts) >= 1 else ""
         a_seg = parts[1] if len(parts) >= 2 else ""
-        inj_adj = _clamp((_count_issue_hits(a_seg) - _count_issue_hits(h_seg)) * 0.005, -0.015, 0.015)
+        inj_adj = _clamp((_count_issue_hits(a_seg) - _count_issue_hits(h_seg)) * 0.006, -0.018, 0.018)
 
-    var_delta = _clamp(rest_adj + inj_adj, -0.025, 0.025)
+    var_delta = _clamp(rest_adj + inj_adj, -0.030, 0.030)
 
-    # 4) 최종 방향 잔차 통합 (안전 캡 ±5.5%p)
-    net_delta = _clamp(r5_delta + tac_delta + var_delta, -0.055, 0.055)
+    # 4) 최종 방향 잔차 통합 [안 B 공격 차별화] (안전 캡 ±11.0%p)
+    net_delta = _clamp(r5_delta + tac_delta + var_delta, -0.110, 0.110)
     ph = _clamp(bh + net_delta, 0.03, 0.94)
     pa = _clamp(ba - net_delta, 0.03, 0.94)
     pd = max(0.05, bd)
@@ -5476,10 +5476,39 @@ def run_nba_sync() -> int:
     except Exception as e:
         print(f"[NBA 순위 조회 오류] {e}")
 
-    # 2) ESPN NBA 6일치(-1일 ~ +4일) 일정 및 스코어 수집
+    # 1.5) ApexJudge 라이브 NBA API 스냅샷 조회 (백테스트용 v3 AI 승률·4-Factors·L10·피로·결장 동결 기록)
+    live_nba_by_id = {}
+    try:
+        lr = requests.get("https://apexjudge.com/api/nba/matches", timeout=12)
+        if lr.status_code == 200:
+            ldata = lr.json()
+            lmatches = ldata.get("matches", ldata) if isinstance(ldata, dict) else ldata
+            if isinstance(lmatches, list):
+                for lm in lmatches:
+                    lmid = str(lm.get("id") or "").strip()
+                    if lmid:
+                        live_nba_by_id[lmid] = lm
+    except Exception as e:
+        print(f"[NBA 백테스트 스냅샷 조회 경고] {e}")
+
+    # 시트 V~Z 백테스트 컬럼 자동 확장 및 헤더 보정 (기존 A~U 컬럼 100% 보존)
+    try:
+        if ws.col_count < 26 and not DRY_RUN:
+            ws.resize(cols=26)
+        v1_val = (ws.acell("V1").value or "").strip()
+        if not v1_val and not DRY_RUN:
+            ws.update(
+                range_name="V1:Z1",
+                values=[["ai_win_h", "model_spread_netrtg", "ff_matchup", "l10_fatigue", "inj_snapshot"]],
+                value_input_option="RAW",
+            )
+    except Exception as e:
+        print(f"[NBA V:Z 헤더 점검 경고] {e}")
+
+    # 2) ESPN NBA 7일치(-2일 ~ +4일) 일정 및 스코어 수집 (B2B 32h 정밀 판정)
     events = []
     seen_ids = set()
-    for off in range(-1, 5):
+    for off in range(-2, 5):
         ds = (now_kst + timedelta(days=off)).strftime("%Y%m%d")
         try:
             er = requests.get(f"https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates={ds}", timeout=15)
@@ -5588,8 +5617,9 @@ def run_nba_sync() -> int:
         hs = stand_by_id.get(hid, {"ppg": 112.0, "oppg": 112.0, "diff": 0.0})
         as_ = stand_by_id.get(aid, {"ppg": 112.0, "oppg": 112.0, "diff": 0.0})
 
-        b2b_h = any(t < kick_kst and (kick_kst - t).total_seconds() <= 30 * 3600 for t in team_times.get(hid, []))
-        b2b_a = any(t < kick_kst and (kick_kst - t).total_seconds() <= 30 * 3600 for t in team_times.get(aid, []))
+        lm = live_nba_by_id.get(mid) or {}
+        b2b_h = bool(lm.get("b2b_h")) if "b2b_h" in lm else any(t < kick_kst and (kick_kst - t).total_seconds() <= 32 * 3600 for t in team_times.get(hid, []))
+        b2b_a = bool(lm.get("b2b_a")) if "b2b_a" in lm else any(t < kick_kst and (kick_kst - t).total_seconds() <= 32 * 3600 for t in team_times.get(aid, []))
 
         st_type = (comp.get("status") or {}).get("type") or {}
         state = st_type.get("state", "pre")
@@ -5632,11 +5662,56 @@ def run_nba_sync() -> int:
             _keep(18, "Y" if b2b_a else "N") if is_started else ("Y" if b2b_a else "N"),
             score_raw
         ]
+        def _fv(val, nd=1):
+            return "-" if val is None else f"{float(val):.{nd}f}"
+
+        def _inj_cnt(arr):
+            if not isinstance(arr, list):
+                return "0/0/0"
+            c_out = c_dbt = c_q = 0
+            for it in arr:
+                st = str((it or {}).get("status") or "").lower()
+                if "out" in st:
+                    c_out += 1
+                elif "doubt" in st:
+                    c_dbt += 1
+                elif "quest" in st or "day-to-day" in st:
+                    c_q += 1
+            return f"{c_out}/{c_dbt}/{c_q}"
+
+        bt_ai_win_h = _fv(lm.get("model_win_h"), 1) if lm.get("model_win_h") is not None else ""
+        bt_sp_net = (
+            f"{_fv(lm.get('model_spread_h'), 1)}|{_fv(lm.get('netrtg_h'), 1)}/{_fv(lm.get('netrtg_a'), 1)}"
+            if lm else ""
+        )
+        bt_ff = (
+            f"{_fv(lm.get('efg_h'))}/{_fv(lm.get('opp_efg_h'))}/{_fv(lm.get('tp_pct_h'))}/{_fv(lm.get('opp_tp_pct_h'))}/{_fv(lm.get('tov_h'))}/{_fv(lm.get('orb_h'))}/{_fv(lm.get('ftr_h'))}"
+            f"|{_fv(lm.get('efg_a'))}/{_fv(lm.get('opp_efg_a'))}/{_fv(lm.get('tp_pct_a'))}/{_fv(lm.get('opp_tp_pct_a'))}/{_fv(lm.get('tov_a'))}/{_fv(lm.get('orb_a'))}/{_fv(lm.get('ftr_a'))}"
+            if lm else ""
+        )
+        bt_l10_fat = (
+            f"{lm.get('l10_h') or '-'}|{lm.get('l10_a') or '-'}|{'Y' if b2b_h else 'N'}/{'Y' if b2b_a else 'N'}|{'Y' if lm.get('is_3in4_h') else 'N'}/{'Y' if lm.get('is_3in4_a') else 'N'}|{int(lm.get('road_streak_a') or 0)}"
+            if lm else ""
+        )
+        bt_inj = f"{_inj_cnt(lm.get('injuries_h'))}|{_inj_cnt(lm.get('injuries_a'))}" if lm else ""
+
+        # 팁오프 이후에는 백테스트 스냅샷(V:Z)도 영구 동결 (미기입 상태면 1회만 채움)
+        bt_vals = [
+            _keep(21, bt_ai_win_h) if is_started else (bt_ai_win_h or _keep(21, "")),
+            _keep(22, bt_sp_net) if is_started else (bt_sp_net or _keep(22, "")),
+            _keep(23, bt_ff) if is_started else (bt_ff or _keep(23, "")),
+            _keep(24, bt_l10_fat) if is_started else (bt_l10_fat or _keep(24, "")),
+            _keep(25, bt_inj) if is_started else (bt_inj or _keep(25, "")),
+        ]
+
         if mid in id_row:
             r_idx = id_row[mid][0]
             updates.append({"range": f"A{r_idx}:T{r_idx}", "values": [row_vals]})
+            if any(str(v).strip() for v in bt_vals):
+                updates.append({"range": f"V{r_idx}:Z{r_idx}", "values": [bt_vals]})
         else:
-            appends.append(row_vals)
+            # U열은 비워두고(1행 메타 전용) V:Z까지 함께 기록
+            appends.append(row_vals + [""] + bt_vals)
 
     if updates and not DRY_RUN:
         for i in range(0, len(updates), 100):
