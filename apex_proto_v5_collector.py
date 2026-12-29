@@ -551,6 +551,134 @@ def build_dixon_coles_markets(lam: float, mu: float, league_str: str) -> Dict[st
 # ==========================================
 # [레이어 5] Shin 비대칭 탈마진화 공정 승률 산출기
 # ==========================================
+
+def apply_soccer_ai_v3_residuals(
+    sh_h: float,
+    sh_d: float,
+    sh_a: float,
+    dc_h: float,
+    dc_d: float,
+    dc_a: float,
+    h_stats: Dict[str, float],
+    a_stats: Dict[str, float],
+    mu_adj: float,
+    lam_adj: float,
+    league: str,
+    h_r5=None,
+    a_r5=None,
+    issues_raw: str = "",
+    weather_raw: str = "",
+) -> Tuple[float, float, float]:
+    """[축구 AI 승률 v3 통합 모델]
+    실증 검증된 20:80 교정 기준선(시장 Shin 80% + 딕슨-콜스 20%) 위에
+    ① 최근 5경기 승점 vs xPts 평균회귀 & xGD·SOT 폼
+    ② 전술 상성(PPDA×Field Tilt 역습 노출 + GK PSxG±)
+    ③ 6축 변수 수치화(단기 휴식 피로 + 팀 이슈 결장 + 기상/컵대회 변동성 수축)
+    를 안전 캡(±5.5%p) 내에서 반영합니다.
+    """
+    def _clamp(v: float, lo: float, hi: float) -> float:
+        return max(lo, min(hi, v))
+
+    # 0) 20:80 검증 기준선
+    bh = 0.80 * sh_h + 0.20 * dc_h
+    bd = 0.80 * sh_d + 0.20 * dc_d
+    ba = 0.80 * sh_a + 0.20 * dc_a
+    bs = bh + bd + ba
+    if bs <= 0:
+        return round(dc_h, 4), round(dc_d, 4), round(dc_a, 4)
+    bh, bd, ba = bh / bs, bd / bs, ba / bs
+
+    # 1) 예측 우위: 최근 5경기 폼 + 승점 vs xPts(운/실력 괴리) 평균회귀
+    r5_delta = 0.0
+    if h_r5 is not None and a_r5 is not None:
+        sf_h, sa_h, xg_h, xga_h, pts_h, xpts_h, _ = h_r5
+        sf_a, sa_a, xg_a, xga_a, pts_a, xpts_a, _ = a_r5
+        reg_adj = 0.0
+        if pts_h is not None and xpts_h is not None and pts_a is not None and xpts_a is not None:
+            luck_h = float(pts_h) - float(xpts_h)
+            luck_a = float(pts_a) - float(xpts_a)
+            reg_adj = _clamp(((luck_a - luck_h) / 5.0) * 0.015, -0.015, 0.015)
+        xgd_adj = 0.0
+        if xg_h is not None and xga_h is not None and xg_a is not None and xga_a is not None:
+            xgd_diff = (float(xg_h) - float(xga_h)) - (float(xg_a) - float(xga_a))
+            xgd_adj = _clamp(xgd_diff * 0.008, -0.012, 0.012)
+        sot_adj = 0.0
+        if sf_h is not None and sa_h is not None and sf_a is not None and sa_a is not None:
+            sot_diff = (float(sf_h) - float(sa_h)) - (float(sf_a) - float(sa_a))
+            sot_adj = _clamp(sot_diff * 0.0025, -0.008, 0.008)
+        r5_delta = _clamp(reg_adj + xgd_adj + sot_adj, -0.025, 0.025)
+
+    # 2) 전술·해석 상성: 하이 라인 역습 노출 충돌 + GK 선방 마진(PSxG±)
+    ppda_h = float(h_stats.get("ppda", 11.5))
+    ppda_a = float(a_stats.get("ppda", 11.5))
+    ft_h = float(h_stats.get("field_tilt", 0.5))
+    ft_h_pct = ft_h * 100.0 if ft_h <= 1.0 else ft_h
+    ft_a_pct = 100.0 - ft_h_pct
+    counter_adj = 0.0
+    if ppda_h < 9.5 and ft_h_pct >= 55.0 and ppda_a >= 11.5 and mu_adj >= 1.05:
+        counter_adj -= 0.008
+    if ppda_a < 9.5 and ft_a_pct >= 55.0 and ppda_h >= 11.5 and lam_adj >= 1.05:
+        counter_adj += 0.008
+    gk_diff = float(h_stats.get("gk_psxg_pm", 0.0)) - float(a_stats.get("gk_psxg_pm", 0.0))
+    gk_adj = _clamp(gk_diff * 0.030, -0.010, 0.010)
+    tac_delta = _clamp(counter_adj + gk_adj, -0.018, 0.018)
+
+    # 3) 6축 변수 수치화: 단기 휴식 피로 + 팀 이슈 주전 결장
+    rh = float(h_stats.get("rest_hours", 168.0))
+    ra = float(a_stats.get("rest_hours", 168.0))
+    rest_adj = 0.0
+    if rh <= 72.0:
+        rest_adj -= 0.010
+    elif rh <= 80.0:
+        rest_adj -= 0.005
+    if ra <= 72.0:
+        rest_adj += 0.014
+    elif ra <= 80.0:
+        rest_adj += 0.007
+
+    def _count_issue_hits(seg: str) -> int:
+        s = (seg or "").strip()
+        if not s or "특이 결장 보고 없음" in s or "결장 보고 없음" in s or "정상 가동" in s:
+            return 0
+        hits = re.findall(r"(결장|부상|출전정지|징계|퇴장|이탈|명단\s*제외|Out|Suspended|Injured)", s, flags=re.I)
+        return min(3, len(hits))
+
+    inj_adj = 0.0
+    if issues_raw:
+        parts = issues_raw.split("||")
+        h_seg = parts[0] if len(parts) >= 1 else ""
+        a_seg = parts[1] if len(parts) >= 2 else ""
+        inj_adj = _clamp((_count_issue_hits(a_seg) - _count_issue_hits(h_seg)) * 0.005, -0.015, 0.015)
+
+    var_delta = _clamp(rest_adj + inj_adj, -0.025, 0.025)
+
+    # 4) 최종 방향 잔차 통합 (안전 캡 ±5.5%p)
+    net_delta = _clamp(r5_delta + tac_delta + var_delta, -0.055, 0.055)
+    ph = _clamp(bh + net_delta, 0.03, 0.94)
+    pa = _clamp(ba - net_delta, 0.03, 0.94)
+    pd = max(0.05, bd)
+
+    # 5) 6축 변동성 수축 (악천후·컵대회 단판 시 극단 승률을 균형/무승부 쪽으로 소폭 수축)
+    vol_shrink = 0.0
+    w_low = (weather_raw or "").lower()
+    if any(k in w_low for k in ("강풍", "폭우", "폭설", "storm", "heavy rain", "snow")):
+        vol_shrink += 0.035
+    elif any(k in w_low for k in ("비 ", "비·", "우천", "젖은 잔디", "rain", "wind")):
+        vol_shrink += 0.020
+    lg_low = (league or "").lower()
+    if any(k in lg_low for k in ("cup", "copa", "pokal", "coupe", "coppa", "nations", "friendly", "컵", "친선")):
+        vol_shrink += 0.015
+    vol_shrink = min(0.055, vol_shrink)
+
+    if vol_shrink > 0:
+        ph = ph * (1.0 - vol_shrink) + 0.36 * vol_shrink
+        pd = pd * (1.0 - vol_shrink) + 0.30 * vol_shrink
+        pa = pa * (1.0 - vol_shrink) + 0.34 * vol_shrink
+
+    ps = ph + pd + pa
+    return round(ph / ps, 4), round(pd / ps, 4), round(pa / ps, 4)
+
+
 def shin_devig_3way(odd_h: float, odd_d: float, odd_a: float) -> Tuple[float, float, float]:
     if odd_h <= 1.0 or odd_d <= 1.0 or odd_a <= 1.0:
         return 0.0, 0.0, 0.0
@@ -1443,17 +1571,18 @@ def run_sheet_sync_scan() -> int:
         )
 
         dc = build_dixon_coles_markets(lam_adj, mu_adj, league)
-        # [AI 승률 v2 20:80 실증 교정] 385경기 백테스트 검증: 시장 Shin 80% + 딕슨-콜스 20%
-        # (51.95% -> 56.10%, 시장 Shin 55.32% 대비 +0.78%p 우위; lam_adj/mu_adj 및 O/U 2.5는 원본 보존)
         if sh_h > 0.01 and sh_a > 0.01 and (sh_h + sh_d + sh_a) > 0.90:
-            _ph = 0.80 * sh_h + 0.20 * dc["model_home"]
-            _pd = 0.80 * sh_d + 0.20 * dc["model_draw"]
-            _pa = 0.80 * sh_a + 0.20 * dc["model_away"]
-            _ps = _ph + _pd + _pa
-            if _ps > 0:
-                dc["model_home"] = round(_ph / _ps, 4)
-                dc["model_draw"] = round(_pd / _ps, 4)
-                dc["model_away"] = round(_pa / _ps, 4)
+            _issues_raw = row[41].strip() if len(row) > 41 else ""
+            _weather_raw = row[42].strip() if len(row) > 42 else ""
+            _h_r5_val = h_r5 if not is_amatch_row else None
+            _a_r5_val = a_r5 if not is_amatch_row else None
+            _mh, _md, _ma = apply_soccer_ai_v3_residuals(
+                sh_h, sh_d, sh_a,
+                dc["model_home"], dc["model_draw"], dc["model_away"],
+                h_stats, a_stats, mu_adj, lam_adj, league,
+                _h_r5_val, _a_r5_val, _issues_raw, _weather_raw,
+            )
+            dc["model_home"], dc["model_draw"], dc["model_away"] = _mh, _md, _ma
 
         if not needs_repair:
             try:
