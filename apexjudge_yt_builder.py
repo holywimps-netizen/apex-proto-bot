@@ -128,6 +128,9 @@ def tts_clean(text):
     t = t.replace("xG", "기대득점").replace("xPTS", "기대승점").replace("PSxG", "골키퍼 선방 마진")
     t = t.replace("eFG%", "실효 야투율").replace("3P%", "3점 성공률").replace("OPP", "상대 허용")
     t = t.replace("%p", "퍼센트포인트").replace("%", "퍼센트")
+    # Gemini TTS가 100.5를 "백오점오", 100.8을 "백팔점팔"로 잘못 읽는 현상 원천 차단
+    _d_map = {"0": "영", "1": "일", "2": "이", "3": "삼", "4": "사", "5": "오", "6": "육", "7": "칠", "8": "팔", "9": "구"}
+    t = re.sub(r"(?<!\d)100\.(\d)(?!\d)", lambda m: f"백 점 {_d_map[m.group(1)]}", t)
     return re.sub(r"\s+", " ", t).strip()
 
 
@@ -462,12 +465,31 @@ def normalize_game(m, sport, idx=0, used_closers=None):
             tag_bg, tag_fg = BLUE_BG, BLUE
             priority = 50 + abs(net_h - net_a)
 
-        # 5문장 심층 스토리 나레이션 (18대 지표 · 30팀 순위 · 경기 고유 변수)
-        if gap >= 5.0:
-            s1 = (
-                f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}의 맞대결은 시장과 AI의 시선이 뚜렷하게 갈리는 경기입니다. "
-                f"시장은 {tts_clean(fav_name)} 승률을 {fav_shin:.0f}퍼센트로 보고 있지만, AI 모델은 {fav_mod:.0f}퍼센트로 {gap:.1f}퍼센트포인트 차이를 뒀습니다."
-            )
+        # 5문장 심층 스토리 나레이션 (18대 지표 · 30팀 순위 · 경기 고유 변수 · 중복 표현 제거)
+        if gap >= 12.0:
+            if fav_mod < fav_shin:
+                s1 = (
+                    f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}, 오늘 경기 중 시장과 AI의 시각 차가 무려 {gap:.1f}퍼센트포인트로 크게 벌어진 주목 매치업입니다. "
+                    f"시장은 {tts_clean(fav_name)} 쪽을 {fav_shin:.0f}퍼센트로 보지만, AI 모델은 {fav_mod:.0f}퍼센트까지 낮춰 잡으며 이변 가능성을 경고했습니다."
+                )
+            else:
+                s1 = (
+                    f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}, AI 모델이 시장보다 {gap:.1f}퍼센트포인트나 더 확실한 우세를 점친 경기입니다. "
+                    f"시장 승률은 {tts_clean(fav_name)} {fav_shin:.0f}퍼센트 수준이지만, AI는 {fav_mod:.0f}퍼센트로 격차를 크게 벌렸습니다."
+                )
+        elif gap >= 5.0:
+            if fav_mod > fav_shin:
+                s1_pool = [
+                    f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)} 경기는 AI가 시장 우세팀 쪽 손을 더 강하게 들어줬습니다. 시장 기대 승률 {fav_shin:.0f}퍼센트 대비 AI는 {tts_clean(fav_name)} 승률을 {fav_mod:.0f}퍼센트까지 올려 잡았습니다.",
+                    f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)} 대결에서는 시장이 {tts_clean(fav_name)} 우세를 {fav_shin:.0f}퍼센트로 평가한 가운데, AI 모델은 {gap:.1f}퍼센트포인트 더 높은 {fav_mod:.0f}퍼센트를 매겼습니다.",
+                ]
+                s1 = s1_pool[idx % len(s1_pool)]
+            else:
+                s1_pool = [
+                    f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)} 매치업은 시장의 쏠림에 AI가 제동을 걸었습니다. 시장은 {tts_clean(fav_name)} 승률을 {fav_shin:.0f}퍼센트로 보지만 AI는 {fav_mod:.0f}퍼센트로 {gap:.1f}퍼센트포인트 낮춰 잡았습니다.",
+                    f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)} 대결은 숫자 이면을 꼭 짚어봐야 합니다. {tts_clean(fav_name)} 시장 승률 {fav_shin:.0f}퍼센트보다 AI 판단은 {fav_mod:.0f}퍼센트로 한결 신중합니다.",
+                ]
+                s1 = s1_pool[idx % len(s1_pool)]
         elif abs(shin_h - shin_a) <= 10.0:
             s1 = f"{wa_gwa(tts_clean(ko_h))} {tts_clean(ko_a)}, 시장과 AI 모두 어느 한쪽 손을 쉽게 들지 못하는 팽팽한 접전 매치업입니다."
         else:
@@ -513,25 +535,76 @@ def normalize_game(m, sport, idx=0, used_closers=None):
         else:
             s2 = f"두 팀의 시즌 공격 효율과 수비 억지력을 비교하면 페인트존 마무리와 야투 성공률에서 승부처가 갈립니다."
 
-        # 문장 3: 3점 화력 vs 외곽 수비 30팀 순위 충돌
-        if tp_h and tp_a and rk_h.get("tp_pct") and rk_a.get("opp_tp_pct"):
-            s3 = (
-                f"외곽 대결도 흥미로운데요, 리그 30팀 순위로 {tts_clean(ko_h)}의 3점 성공률이 {rk_h['tp_pct']}위, "
-                f"{tts_clean(ko_a)}의 상대 3점 허용이 {rk_a['opp_tp_pct']}위라 외곽 슛이 터지느냐가 흐름을 크게 흔들 전망입니다."
-            )
+        # 문장 3: 3점 화력 vs 외곽 수비 30팀 순위 충돌 (실제 순위 격차·상성별 맞춤 해설)
+        rk_tp_h, rk_tp_a = rk_h.get("tp_pct"), rk_a.get("tp_pct")
+        rk_otp_h, rk_otp_a = rk_h.get("opp_tp_pct"), rk_a.get("opp_tp_pct")
+        if tp_h and tp_a and rk_tp_h and rk_otp_a:
+            if rk_tp_h <= 10 and rk_otp_a >= 18:
+                s3 = (
+                    f"외곽에서는 {tts_clean(ko_h)}의 3점 화력이 리그 {rk_tp_h}위로 매서운 반면, "
+                    f"{tts_clean(ko_a)}의 3점 수비가 {rk_otp_a}위로 흔들려 외곽포에서 격차가 벌어질 수 있습니다."
+                )
+            elif rk_tp_a and rk_otp_h and rk_tp_a <= 10 and rk_otp_h >= 18:
+                s3 = (
+                    f"3점 매치업은 원정 {tts_clean(ko_a)} 쪽이 유리합니다. "
+                    f"{tts_clean(ko_a)}의 3점 성공률이 리그 {rk_tp_a}위인데 {tts_clean(ko_h)}의 외곽 허용이 {rk_otp_h}위로 헐거운 편입니다."
+                )
+            elif rk_tp_h >= 21 and rk_otp_a <= 12:
+                s3 = (
+                    f"외곽 공격은 {tts_clean(ko_h)}에게 부담이 큽니다. "
+                    f"{tts_clean(ko_h)}의 3점 성공률이 {rk_tp_h}위로 하위권인데, {tts_clean(ko_a)}의 3점 수비가 리그 {rk_otp_a}위로 단단해 페인트존 돌파 비중이 중요해졌습니다."
+                )
+            elif rk_tp_h >= 21 and rk_otp_a >= 21:
+                s3 = (
+                    f"3점 대결은 변수가 큽니다. {tts_clean(ko_h)}의 3점 성공률이 {rk_tp_h}위로 낮지만, "
+                    f"{tts_clean(ko_a)} 역시 3점 허용 {rk_otp_a}위로 외곽이 열려 있어 평소보다 외곽 슛이 터지느냐가 관건입니다."
+                )
+            elif rk_tp_a and abs(rk_tp_h - rk_tp_a) >= 10:
+                better_3p = ko_h if rk_tp_h < rk_tp_a else ko_a
+                b_rk = min(rk_tp_h, rk_tp_a)
+                w_rk = max(rk_tp_h, rk_tp_a)
+                s3 = (
+                    f"외곽 슈팅 완성도는 리그 30팀 순위 기준 {tts_clean(better_3p)} 쪽이 {b_rk}위 대 {w_rk}위로 앞서며, "
+                    f"상대 외곽 로테이션을 얼마나 흔드느냐가 승부처입니다."
+                )
+            else:
+                s3_pool = [
+                    f"3점 라인 밖에서는 {tts_clean(ko_h)} 3점 성공률 {rk_tp_h}위와 {tts_clean(ko_a)} 외곽 허용 {rk_otp_a}위가 맞물려, 코너 3점 효율이 경기 흐름을 가를 구도입니다.",
+                    f"외곽 수치만 보면 {tts_clean(ko_h)} 3점 성공률 {rk_tp_h}위 대 {tts_clean(ko_a)} 3점 수비 {rk_otp_a}위로, 오픈 찬스를 먼저 살리는 팀이 주도권을 쥡니다.",
+                ]
+                s3 = s3_pool[idx % len(s3_pool)]
         elif tp_h and tp_a:
             s3 = f"3점 성공률은 {tts_clean(ko_h)} {tp_h:.1f}퍼센트 대 {tts_clean(ko_a)} {tp_a:.1f}퍼센트로, 외곽 수비 로테이션 집중력이 핵심입니다."
         else:
             s3 = f"외곽 슈팅과 리바운드 단속에서 먼저 리듬을 잡는 팀이 3쿼터 이후 주도권을 쥘 가능성이 높습니다."
 
-        # 문장 4: 순효율 마진 & 경기 속도·총점 양상
-        if rk_h.get("netrtg") and rk_a.get("netrtg"):
-            s4 = (
-                f"30팀 순효율 순위는 {tts_clean(ko_h)} {rk_h['netrtg']}위 대 {tts_clean(ko_a)} {rk_a['netrtg']}위이며, "
-                f"경기당 속도는 {pace_h:.1f} 대 {pace_a:.1f}, 예상 총점 라인은 {m.get('total_line', '-')}점으로 형성돼 있습니다."
-            )
+        # 문장 4: 순효율 마진 & 경기 속도·총점 양상 (체급 차·템포 충돌·화력전 구분)
+        rk_net_h, rk_net_a = rk_h.get("netrtg"), rk_a.get("netrtg")
+        rk_pace_h, rk_pace_a = rk_h.get("pace"), rk_a.get("pace")
+        tot_line = m.get("total_line", "-")
+        if rk_net_h and rk_net_a:
+            net_gap_rk = abs(rk_net_h - rk_net_a)
+            pace_diff = abs(pace_h - pace_a)
+            if net_gap_rk >= 10:
+                net_lead = f"체급 지표인 30팀 순효율 순위에서는 {tts_clean(ko_h)} {rk_net_h}위, {tts_clean(ko_a)} {rk_net_a}위로 격차가 뚜렷합니다."
+            else:
+                net_lead = f"30팀 순효율 순위는 {tts_clean(ko_h)} {rk_net_h}위 대 {tts_clean(ko_a)} {rk_net_a}위입니다."
+
+            if pace_diff >= 2.5 and ((rk_pace_h and rk_pace_h <= 5) or (rk_pace_a and rk_pace_a <= 5)):
+                fast_tm = ko_h if pace_h > pace_a else ko_a
+                fast_rk = rk_pace_h if pace_h > pace_a else rk_pace_a
+                slow_tm = ko_a if pace_h > pace_a else ko_h
+                slow_rk = rk_pace_a if pace_h > pace_a else rk_pace_h
+                pace_tail = f" 특히 {i_ga(tts_clean(fast_tm))} 경기 속도 리그 {fast_rk}위로 템포를 끌어올리는 반면 {eun_neun(tts_clean(slow_tm))} {slow_rk}위로 속도를 조절해, 어느 쪽 템포에 말리느냐가 예상 총점 {tot_line}점의 핵심입니다."
+            elif rk_pace_h and rk_pace_a and rk_pace_h <= 8 and rk_pace_a <= 8:
+                pace_tail = f" 두 팀 모두 경기 속도 {pace_h:.1f} 대 {pace_a:.1f}로 리그 최상위권의 빠른 농구를 구사해, 예상 총점 {tot_line}점의 화력전 양상이 유력합니다."
+            elif rk_pace_h and rk_pace_a and rk_pace_h >= 20 and rk_pace_a >= 20:
+                pace_tail = f" 양 팀 모두 경기 속도 {pace_h:.1f} 대 {pace_a:.1f}로 템포가 느린 편이라, 예상 총점 {tot_line}점 선에서 하프코트 공방이 예상됩니다."
+            else:
+                pace_tail = f" 경기당 속도는 {pace_h:.1f} 대 {pace_a:.1f}, 예상 총점 라인은 {tot_line}점으로 잡혀 있습니다."
+            s4 = net_lead + pace_tail
         else:
-            s4 = f"양 팀 순효율 마진은 {net_h:+.1f} 대 {net_a:+.1f}이며, 예상 총점 라인은 {m.get('total_line', '-')}점 수준입니다."
+            s4 = f"양 팀 순효율 마진은 {net_h:+.1f} 대 {net_a:+.1f}이며, 예상 총점 라인은 {tot_line}점 수준입니다."
 
         # 문장 5: 경기 고유 변수 마무리 (중복 0% 보장)
         nba_closers = []
@@ -1780,21 +1853,29 @@ def render_shorts_graphics(games, sport, date_label, thumb_hook, short_dir, logo
             draw_pill(d2, card_x2 - bw_c - 22, card_y + 18, c["badge"], bf_c, (17, 29, 52), c.get("badge_col", YELLOW), pad_x=16, pad_y=6, outline=c.get("badge_col", YELLOW))
 
         sub_prefix = c.get("sub_prefix", "허용 " if is_nba else "")
-        sub_col = c.get("sub_col", ROSE if is_nba else SUB_TXT)
+        raw_sub_col = c.get("sub_col", ROSE if is_nba else SUB_TXT)
+        # 모바일 쇼츠 고대비 시인성 강화: 허용은 밝은 코랄레드, 속도는 선명한 밝은 하늘색으로 업스케일
+        if sub_prefix.strip() == "허용":
+            sub_col = (255, 128, 146)
+        elif sub_prefix.strip() == "속도":
+            sub_col = (165, 232, 255)
+        else:
+            sub_col = (226, 232, 240) if raw_sub_col == SUB_TXT else raw_sub_col
         rows = [
             (f"[홈] {top['ko_h']}", c["h_val"], c.get("h_sub", ""), EMERALD, card_y + 84),
             (f"[원정] {top['ko_a']}", c["a_val"], c.get("a_sub", ""), (125, 211, 252), card_y + 204),
         ]
         for lbl, val, sub, lcol, ry in rows:
-            draw_rounded(d2, (card_x1 + 20, ry, card_x2 - 20, ry + 106), 16, CARD_SUB)
-            lf, lw = fit_font(d2, lbl, 390, 29, min_sz=22, bold=True)
-            d2.text((card_x1 + 38, ry + 12), lbl, font=lf, fill=lcol)
+            draw_rounded(d2, (card_x1 + 20, ry, card_x2 - 20, ry + 108), 16, CARD_SUB)
+            lf, lw = fit_font(d2, lbl, 330, 31, min_sz=23, bold=True)
+            d2.text((card_x1 + 36, ry + 10), lbl, font=lf, fill=lcol)
+            vf, vw = fit_font(d2, val, 420, 42, min_sz=30, bold=True)
+            d2.text((card_x1 + 36, ry + 52), val, font=vf, fill=WHITE)
             if sub:
                 stxt = f"{sub_prefix}{sub}"
-                sf, _ = fit_font(d2, stxt, (card_x2 - card_x1 - 92) - lw, 30, min_sz=22, bold=True)
-                draw_text_right(d2, card_x2 - 38, ry + 12, stxt, sf, sub_col)
-            vf, _ = fit_font(d2, val, card_x2 - card_x1 - 76, 40, min_sz=28, bold=True)
-            d2.text((card_x1 + 38, ry + 52), val, font=vf, fill=WHITE)
+                # 오른쪽 허용/속도 수치를 38px 대형 볼드 + 밝은 색상으로 크게 강조 (세로 중앙 배치)
+                sf, _ = fit_font(d2, stxt, (card_x2 - card_x1 - 86) - max(lw, vw) + 12, 38, min_sz=28, bold=True)
+                draw_text_right(d2, card_x2 - 34, ry + 32, stxt, sf, sub_col)
         card_y += card_h + card_gap
 
     # 하단 핵심 체크 변수 박스
