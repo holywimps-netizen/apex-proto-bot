@@ -548,6 +548,27 @@ def build_dixon_coles_markets(lam: float, mu: float, league_str: str) -> Dict[st
     }
 
 
+def compute_calibrated_over25(
+    lam_adj: float,
+    mu_adj: float,
+    league: str,
+    sh_d: float,
+    ppda_h: float,
+    ppda_a: float,
+) -> Tuple[float, float]:
+    """[v4.17.23 O/U 2.5 독립 보정] 392경기 실증 (50.3%->63.3%, OOS 131G 67.9%)
+    승무패(1X2) 확률은 건드리지 않고 2.5골 언더/오버에만
+    ① 다득점 스케일(1.10) ② 시장 무승부 역추출(Shin Draw) ③ 양 팀 PPDA 압박 템포를 적용합니다.
+    """
+    d_adj = max(-0.18, min(0.18, 2.0 * (0.245 - sh_d))) if (0.05 < sh_d < 0.60) else 0.0
+    p_adj = max(-0.08, min(0.08, 0.08 * (22.0 - (ppda_h + ppda_a)) / 10.0)) if (ppda_h > 0 and ppda_a > 0) else 0.0
+    ou_mult = 1.10 * (1.0 + d_adj + p_adj)
+    dc_ou = build_dixon_coles_markets(lam_adj * ou_mult, mu_adj * ou_mult, league)
+    p_o25 = round(max(0.05, min(0.95, float(dc_ou["model_o25"]))), 4)
+    p_u25 = round(1.0 - p_o25, 4)
+    return p_u25, p_o25
+
+
 # ==========================================
 # [레이어 5] Shin 비대칭 탈마진화 공정 승률 산출기
 # ==========================================
@@ -1579,6 +1600,11 @@ def run_sheet_sync_scan() -> int:
         )
 
         dc = build_dixon_coles_markets(lam_adj, mu_adj, league)
+        dc["model_u25"], dc["model_o25"] = compute_calibrated_over25(
+            lam_adj, mu_adj, league, sh_d,
+            float(h_stats.get("ppda", 11.2)),
+            float(a_stats.get("ppda", 11.2)),
+        )
         if sh_h > 0.01 and sh_a > 0.01 and (sh_h + sh_d + sh_a) > 0.90:
             _issues_raw = row[41].strip() if len(row) > 41 else ""
             _weather_raw = row[42].strip() if len(row) > 42 else ""
