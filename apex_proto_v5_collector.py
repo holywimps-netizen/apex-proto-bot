@@ -689,10 +689,11 @@ def apply_soccer_ai_v3_residuals(
 
     # 5) 6축 변동성 수축 (악천후·컵대회 단판 시 극단 승률을 균형/무승부 쪽으로 소폭 수축)
     vol_shrink = 0.0
-    w_low = (weather_raw or "").lower()
-    if any(k in w_low for k in ("강풍", "폭우", "폭설", "storm", "heavy rain", "snow")):
+    w_ko_segs = [s.strip().lower() for s in (weather_raw or "").split("<<EN>>")[0].split("·") if s.strip()]
+    w_low = " ".join(w_ko_segs)
+    if any(k in w_low for k in ("강풍", "폭우", "폭설", "뇌우", "storm", "heavy rain", "heavy snow")):
         vol_shrink += 0.035
-    elif any(k in w_low for k in ("비 ", "비·", "우천", "젖은 잔디", "rain", "wind")):
+    elif any(seg in ("비", "눈", "rain", "snow") for seg in w_ko_segs):
         vol_shrink += 0.020
     lg_low = (league or "").lower()
     if any(k in lg_low for k in ("cup", "copa", "pokal", "coupe", "coppa", "nations", "friendly", "컵", "친선")):
@@ -2834,7 +2835,7 @@ CLUB_STADIUM_COORDS: Dict[str, Tuple[float, float, bool]] = {
     "Bournemouth": (50.7352, -1.8383, False), "Brentford": (51.4907, -0.2886, False),
     "Brighton": (50.8616, -0.0837, False), "Brighton and Hove Albion": (50.8616, -0.0837, False),
     "Burnley": (53.7890, -2.2302, False), "Chelsea": (51.4817, -0.1910, False),
-    "Crystal Palace": (51.3983, -0.0855, False), "Everton": (53.4388, -2.9663, False),
+    "Crystal Palace": (51.3983, -0.0855, False), "Everton": (53.4251, -3.0028, False),
     "Fulham": (51.4749, -0.2217, False), "Ipswich Town": (52.0550, 1.1447, False),
     "Leeds United": (53.7778, -1.5722, False), "Leicester City": (52.6204, -1.1422, False),
     "Liverpool": (53.4308, -2.9608, False), "Manchester City": (53.4831, -2.2004, False),
@@ -3225,11 +3226,35 @@ def _fetch_kickoff_weather_bilingual(
         return ""
 
     emoji, ko_w, en_w = _wmo_weather_label(wcode)
-    # 강수확률 50% 미만 & 실제 강수량 1.0mm 미만이면 WMO 이슬비/소나기 코드도 '흐림'으로 보정
-    if ko_w in ("비", "눈") and rain_p < 50 and precip < 1.0:
-        emoji, ko_w, en_w = ("☁️", "흐림", "Cloudy")
-    ko_parts = [f"{emoji} {temp}°C", ko_w, f"강수확률 {rain_p}%"]
-    en_parts = [f"{emoji} {temp}°C", en_w, f"Precip {rain_p}%"]
+    # 실제 시간당 강수량(mm/h) 기준 세분화: 이슬비(<0.5mm)·약한 비(0.5~1.4mm)는 변수 경보 제외, 비(≥1.5mm)·폭우(≥5.0mm)만 본격 우천 처리
+    if ko_w == "비":
+        if wcode in (65, 82) or precip >= 5.0:
+            emoji, ko_w, en_w = ("⛈️", "폭우", "Heavy Rain")
+        elif precip >= 1.5 or (wcode in (63, 81) and precip >= 1.0):
+            emoji, ko_w, en_w = ("🌧️", "비", "Rain")
+        elif precip >= 0.5:
+            emoji, ko_w, en_w = ("🌦️", "약한 비", "Light Rain")
+        elif precip >= 0.1 or rain_p >= 60:
+            emoji, ko_w, en_w = ("🌦️", "이슬비", "Drizzle")
+        else:
+            emoji, ko_w, en_w = ("☁️", "흐림", "Cloudy")
+    elif ko_w == "눈":
+        if wcode in (75, 86) or precip >= 2.0:
+            emoji, ko_w, en_w = ("❄️", "폭설", "Heavy Snow")
+        elif precip >= 0.8:
+            emoji, ko_w, en_w = ("❄️", "눈", "Snow")
+        elif precip >= 0.1 or rain_p >= 60:
+            emoji, ko_w, en_w = ("🌨️", "약한 눈", "Light Snow")
+        else:
+            emoji, ko_w, en_w = ("☁️", "흐림", "Cloudy")
+
+    ko_parts = [f"{emoji} {temp}°C", ko_w]
+    en_parts = [f"{emoji} {temp}°C", en_w]
+    if ko_w in ("폭우", "비", "약한 비", "이슬비", "폭설", "눈", "약한 눈", "뇌우") and precip >= 0.1:
+        ko_parts.append(f"{precip:.1f}mm/h")
+        en_parts.append(f"{precip:.1f}mm/h")
+    ko_parts.append(f"강수확률 {rain_p}%")
+    en_parts.append(f"Precip {rain_p}%")
     if wind >= 30:
         ko_parts.append(f"강풍 {wind}km/h")
         en_parts.append(f"Wind {wind}km/h")
