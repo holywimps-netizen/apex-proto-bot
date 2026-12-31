@@ -3884,12 +3884,12 @@ def run_team_issue_sync() -> int:
         curr_ao = row[40].strip() if len(row) > 40 else ""
         curr_ap = row[41].strip() if len(row) > 41 else ""
 
-        if not match_id or not home_team or not away_team or curr_ao.startswith("FINAL|"):
+        if not match_id or not home_team or not away_team or curr_ao.upper().startswith("FINAL|") or curr_ao.upper().startswith("LIVE|"):
             continue
 
         kdt = _parse_kst_dt(kickoff_str)
-        # 이미 끝난 지 오래된 경기는 스킵하되, AP열이 비어 있으면 모두 채움
-        if kdt and (now - kdt) > timedelta(hours=4) and curr_ap:
+        # ★ 킥오프 시각 경과 시 날씨·부상·팀이슈(AP열) 영구 동결 (미기입 상태 제외)
+        if kdt and kdt <= now and curr_ap:
             continue
 
         slug = _get_espn_slug(league)
@@ -4471,7 +4471,7 @@ def run_pre_kickoff_lineup_sync() -> int:
         curr_ao = row[40].strip() if len(row) > 40 else ""
         curr_ap = row[41].strip() if len(row) > 41 else ""
 
-        if not match_id or not home_team or not away_team or curr_ao.startswith("FINAL|"):
+        if not match_id or not home_team or not away_team or curr_ao.upper().startswith("FINAL|") or curr_ao.upper().startswith("LIVE|"):
             continue
 
         # 양 팀 모두 한/영 선발확정이 이미 채워져 있으면 스킵
@@ -4486,8 +4486,8 @@ def run_pre_kickoff_lineup_sync() -> int:
         if not kdt:
             continue
         hrs_to_ko = (kdt - now).total_seconds() / 3600.0
-        # 킥오프 90분 전 ~ 킥오프 9분 후 구간만 초경량 감시
-        if not (-0.15 <= hrs_to_ko <= 1.5):
+        # 킥오프 90분 전 ~ 킥오프 직전 구간만 초경량 감시 (킥오프 후 영구 동결)
+        if not (0.0 <= hrs_to_ko <= 1.5):
             continue
 
         slug = _get_espn_slug(league)
@@ -5382,7 +5382,8 @@ def run_soccer_odds_sync() -> int:
                 if eid in id_row_map:
                     r_idx, old_row = id_row_map[eid]
                     ao_val = old_row[40].strip().upper() if len(old_row) > 40 else ""
-                    if ao_val.startswith("FINAL|") or ao_val.startswith("LIVE|"):
+                    old_kdt = _parse_kst_dt(old_row[2].strip()) if len(old_row) > 2 else None
+                    if ao_val.startswith("FINAL|") or ao_val.startswith("LIVE|") or (old_kdt is not None and old_kdt <= now_kst):
                         continue
                     updates.append({"range": f"C{r_idx}", "values": [[kick_str]]})
                     updates.append({"range": f"M{r_idx}:R{r_idx}", "values": [[float(o_h), float(o_d), float(o_a), round(sh_h, 4), round(sh_d, 4), round(sh_a, 4)]]})
