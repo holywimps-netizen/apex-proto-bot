@@ -114,22 +114,24 @@ def _parse_l10_wins(val):
 
 def tts_clean(text):
     t = str(text or "")
-    # 구단 약어 발음 교정 (AS 로마 -> 에이에스 로마, AT 마드리드 -> 아틀레티코 마드리드 등)
-    t = re.sub(r"(?<![A-Za-z])AS\s+", "에이에스 ", t)
-    t = re.sub(r"(?<![A-Za-z])AC\s+", "에이씨 ", t)
+    # 구단 약어 발음 교정 (한 글자씩 또렷하게)
+    t = re.sub(r"(?<![A-Za-z])AS\s+", "에이 에스 ", t)
+    t = re.sub(r"(?<![A-Za-z])AC\s+", "에이 씨 ", t)
     t = re.sub(r"(?<![A-Za-z])AT\s+", "아틀레티코 ", t)
-    t = re.sub(r"(?<![A-Za-z])RB\s+", "아르베 ", t)
-    t = re.sub(r"(?<![A-Za-z])SC\s+", "에스씨 ", t)
-    t = re.sub(r"(?<![A-Za-z])SS\s+", "에스에스 ", t)
-    t = re.sub(r"(?<![A-Za-z])RC\s+", "아르세 ", t)
-    t = re.sub(r"(?<![A-Za-z])CD\s+", "세데 ", t)
-    t = re.sub(r"(?<![A-Za-z])OGC\s+", "오제세 ", t)
+    t = re.sub(r"(?<![A-Za-z])RB\s+", "아르 베 ", t)
+    t = re.sub(r"(?<![A-Za-z])SC\s+", "에스 씨 ", t)
+    t = re.sub(r"(?<![A-Za-z])SS\s+", "에스 에스 ", t)
+    t = re.sub(r"(?<![A-Za-z])RC\s+", "아르 세 ", t)
+    t = re.sub(r"(?<![A-Za-z])CD\s+", "세 데 ", t)
+    t = re.sub(r"(?<![A-Za-z])OGC\s+", "오 제 세 ", t)
     t = re.sub(r"(?<![A-Za-z])PSG(?![A-Za-z])", "파리 생제르맹", t)
     t = re.sub(r"(?<![A-Za-z])LA\s+", "엘에이 ", t)
     t = re.sub(r"(?<![A-Za-z])OKC(?![A-Za-z])", "오클라호마시티", t)
     t = re.sub(r"\bUtd\b", "유나이티드", t, flags=re.I)
     t = re.sub(r"\bFC\b", "", t, flags=re.I)
     t = re.sub(r"\bCF\b", "", t, flags=re.I)
+    # 휴식시간 표기 교정 (68h -> 68시간)
+    t = re.sub(r"(\d+)\s*h(?![A-Za-z])", r"\1시간", t)
     t = t.replace("18대 핵심 지표", "열여덟 개 핵심 지표").replace("18대 AI 퀀트 지표", "열여덟 개 에이아이 퀀트 지표")
     t = t.replace("18대 지표", "열여덟 개 핵심 지표").replace("18대", "열여덟 개")
     t = t.replace("리그 30팀 순위", "리그 전체 삼십 개 팀 순위").replace("30팀 리그 순위", "삼십 개 팀 리그 순위")
@@ -140,6 +142,8 @@ def tts_clean(text):
     t = t.replace("xGA", "기대실점").replace("xG", "기대득점").replace("xPTS", "기대승점").replace("xPts", "기대승점").replace("PSxG", "골키퍼 선방 마진")
     t = t.replace("eFG%", "실효 야투율").replace("3P%", "3점 성공률").replace("OPP", "상대 허용")
     t = t.replace("%p", "퍼센트포인트").replace("%", "퍼센트")
+    # 숫자·퍼센트 사이 어색한 '대' 발음 제거 -> 쉼표 휴지로 자연스럽게 연결
+    t = re.sub(r"(퍼센트|점|개|골|\d)\s*대\s*(원정|홈|득점|실점|\d)", r"\1, \2", t)
     _d_map = {"0": "영", "1": "일", "2": "이", "3": "삼", "4": "사", "5": "오", "6": "육", "7": "칠", "8": "팔", "9": "구"}
     def _sino_int(s):
         n = int(s)
@@ -1598,7 +1602,18 @@ def normalize_game(m, sport, idx=0, used_closers=None):
     }
 
 
-# ==================== v5.1 CORE-POINT SYNTHESIS ENGINE (화면-나레이션 100% 일치 + 심층 핵심 해설) ====================
+# ==================== v5.2 CORE-POINT SYNTHESIS ENGINE (승률 강도 100% 정확 + '대' 제거 자연 발음 + 화면 일치) ====================
+def _format_risk_phrase(r_txt):
+    """'변수 경고 변수가' 같은 단어 중복을 막고 자연스러운 방송 구문으로 정리"""
+    r = _clean_ui_text(r_txt).strip()
+    if not r:
+        return ""
+    r = r.replace("(", ", ").replace(")", "")
+    if "변수" in r:
+        return f"{r} 신호가"
+    return f"{r} 변수가"
+
+
 def _analyze_match_core(g, idx):
     """각 경기에서 시청자가 가장 먼저 봐야 할 핵심 포인트 1~2개를 추출하고,
     Slide A(승률·전력·변수)와 Slide B(최근 5G 실전 지표 / NBA 공수 매치업 + 핵심 정리)를
@@ -1608,16 +1623,32 @@ def _analyze_match_core(g, idx):
     md_h, md_a = float(g.get("mod_h") or sh_h), float(g.get("mod_a") or sh_a)
     gap = float(g.get("gap") or 0.0)
     win_diff = abs(md_h - md_a)
-    fav_name = g.get("fav_name") or (ko_h if md_h >= md_a else ko_a)
-    dog_name = ko_a if fav_name == ko_h else ko_h
+
+    # AI 모델 기준 우세 팀과 시장 기준 우세 팀을 명확히 구분 (브레스트 39% vs 마르세유 35% 오류 차단)
+    ai_fav_name = ko_h if md_h >= md_a else ko_a
+    ai_dog_name = ko_a if ai_fav_name == ko_h else ko_h
+    ai_fav_mod = max(md_h, md_a)
+    ai_dog_mod = min(md_h, md_a)
+
+    fav_name = g.get("fav_name") or ai_fav_name
     fav_shin = float(g.get("fav_shin") or (sh_h if fav_name == ko_h else sh_a))
-    fav_mod = float(g.get("fav_mod") or max(md_h, md_a))
-    dog_mod = md_a if fav_name == ko_h else md_h
+    fav_mod = float(g.get("fav_mod") or (md_h if fav_name == ko_h else md_a))
     fav_diff = float(g.get("fav_diff") or (fav_mod - fav_shin))
+
     ou_pat = g.get("ou_pattern") or ""
     ou_lbl = g.get("ou_label") or ""
     risks = [_clean_ui_text(c) for c in (g.get("risk_chips") or []) if _clean_ui_text(c)]
     mid_clean = _clean_ui_text(g.get("mid_line", ""))
+
+    # 실제 AI 승률 격차 기반의 4단계 전력 판정 (어떤 아키타입이든 이 판정을 100% 일관 적용!)
+    if ai_fav_mod >= 65.0 or win_diff >= 40.0:
+        tier = "DOMINANT"
+    elif ai_fav_mod >= 50.0 or win_diff >= 20.0:
+        tier = "CLEAR_EDGE"
+    elif win_diff <= 12.0 and ai_fav_mod < 48.0:
+        tier = "TIGHT_CLASH"
+    else:
+        tier = "SLIGHT_EDGE"
 
     signals = []
     if g["sport"] == "soccer":
@@ -1633,7 +1664,6 @@ def _analyze_match_core(g, idx):
         elo_h = _safe_float(g.get("elo_h"))
         elo_a = _safe_float(g.get("elo_a"))
 
-        # 1순위 핵심 축 점수화 (59% vs 19% 같은 명확한 우세 경기는 절대 TIGHT_CLASH로 분류하지 않음)
         if gap >= 5.5:
             signals.append((gap * 2.2, "MARKET_AI_GAP", f"시장({fav_shin:.0f}%) vs AI({fav_mod:.0f}%) {gap:.1f}%p 시각 차"))
         if has_r5 and max(abs(dh), abs(da)) >= 2.2:
@@ -1648,14 +1678,14 @@ def _analyze_match_core(g, idx):
         if any(("피로" in r or "역습" in r or "변수" in r or "강수" in r) for r in risks):
             r_top = next((r for r in risks if any(k in r for k in ("피로", "역습", "변수", "강수"))), risks[0])
             signals.append((8.0, "VOLATILITY", f"핵심 변수: {r_top}"))
-        if fav_mod >= 65.0:
-            signals.append((7.8, "DOMINANT", f"{fav_name} AI 승률 {fav_mod:.0f}% 압도적 우세"))
-        elif fav_mod >= 50.0 or win_diff >= 20.0:
-            signals.append((7.2, "CLEAR_EDGE", f"{fav_name} AI 승률 {fav_mod:.0f}% vs {dog_name} {dog_mod:.0f}% 뚜렷한 우세"))
-        elif win_diff <= 12.0 and fav_mod < 48.0:
+        if tier == "DOMINANT":
+            signals.append((7.8, "DOMINANT", f"{ai_fav_name} AI 승률 {ai_fav_mod:.0f}% 압도적 우세"))
+        elif tier == "CLEAR_EDGE":
+            signals.append((7.2, "CLEAR_EDGE", f"{ai_fav_name} AI 승률 {ai_fav_mod:.0f}% 뚜렷한 우세"))
+        elif tier == "TIGHT_CLASH":
             signals.append((7.0, "TIGHT_CLASH", f"홈 {md_h:.0f}% vs 원정 {md_a:.0f}% 팽팽한 박빙 접전"))
         else:
-            signals.append((6.5, "SLIGHT_EDGE", f"{fav_name} AI 승률 {fav_mod:.0f}% 소폭 우세"))
+            signals.append((6.5, "SLIGHT_EDGE", f"{ai_fav_name} AI 승률 {ai_fav_mod:.0f}% 근소 우세"))
 
         signals.sort(key=lambda x: x[0], reverse=True)
         primary = signals[0][1]
@@ -1674,16 +1704,16 @@ def _analyze_match_core(g, idx):
             core_takeaway = f"AI {ou_lbl} 포착 · {mc}"
         elif primary == "VOLATILITY":
             core_takeaway = f"6축 변수 핵심 경기 · {top_summary.replace('핵심 변수: ', '')}"
-        elif primary == "DOMINANT":
-            core_takeaway = f"{fav_name} 전력 압도(AI {fav_mod:.0f}%) · 최근 5G 내용 일치 여부 점검"
-        elif primary == "CLEAR_EDGE":
-            core_takeaway = f"{fav_name} 뚜렷한 우세(AI {fav_mod:.0f}%) · 최근 5G 공격·수비 균형 체크"
-        elif primary == "TIGHT_CLASH":
+        elif tier == "DOMINANT":
+            core_takeaway = f"{ai_fav_name} 전력 압도(AI {ai_fav_mod:.0f}%) · 최근 5G 내용 일치 여부 점검"
+        elif tier == "CLEAR_EDGE":
+            core_takeaway = f"{ai_fav_name} 뚜렷한 우세(AI {ai_fav_mod:.0f}%) · 최근 5G 공격·수비 균형 체크"
+        elif tier == "TIGHT_CLASH":
             core_takeaway = f"팽팽한 박빙 승부(AI {md_h:.0f}%:{md_a:.0f}%) · 최근 5G 결정력이 승부처"
         else:
-            core_takeaway = f"{fav_name} 근소 우세 구도 · 최근 5G 슈팅과 기대득실로 우열 점검"
+            core_takeaway = f"{ai_fav_name} 근소 우세 구도 · 최근 5G 슈팅과 기대득실로 우열 점검"
 
-        # ---- Slide A 대본 (오직 Slide A 화면 내용만: 승률 비교, Elo, 예상 xG/득점 패턴, 하단 변수 칩. 최근 5G 절대 언급 금지!) ----
+        # ---- Slide A 대본 (오직 Slide A 화면 내용만, 승률 격차 표현은 무조건 tier 기준 100% 일치, '대' 발음 완전 배제!) ----
         elo_note = ""
         if elo_h is not None and elo_a is not None and abs(elo_h - elo_a) >= 70:
             elo_lead = ko_h if elo_h > elo_a else ko_a
@@ -1691,40 +1721,51 @@ def _analyze_match_core(g, idx):
         risk_note = ""
         key_risk = next((r for r in risks if any(k in r for k in ("피로", "역습", "변수", "강수"))), "")
         if key_risk:
-            risk_note = f" 하단 변수 칩에서는 {key_risk} 변수가 포착돼 경기 운영에 영향을 줄 수 있습니다."
+            risk_note = f" 하단 변수 칩에서는 {_format_risk_phrase(key_risk)} 포착돼 경기 운영에 영향을 줄 수 있습니다."
         elif ou_lbl:
             risk_note = f" 함께 표시된 득점 흐름에서는 AI {ou_lbl}이 잡혀 있어 점수대 변화까지 눈여겨볼 구간입니다."
+
+        # 공통 승률 요약 문구 (항상 실제 숫자 격차에 맞는 표현만 사용!)
+        if tier == "DOMINANT":
+            win_stmt = f"AI 모델 기준 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트로 {i_ga(ai_fav_name)} 압도적인 우세를 점한 일방적 구도입니다."
+        elif tier == "CLEAR_EDGE":
+            win_stmt = f"AI 모델 기준 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트로 {ai_fav_name} 쪽으로 무게추가 분명하게 기운 승부입니다."
+        elif tier == "TIGHT_CLASH":
+            win_stmt = f"AI 모델 기준 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트로 어느 한쪽으로 쉽게 기울지 않는 팽팽한 박빙 승부입니다."
+        else:
+            win_stmt = f"AI 모델 기준 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트로 {i_ga(ai_fav_name)} 근소한 우세를 잡은 구도입니다."
 
         if primary == "MARKET_AI_GAP":
             dir_ko = "더 높게" if fav_diff > 0 else "한 단계 신중하게"
             sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 시장과 AI의 시각이 {gap:.1f}퍼센트포인트나 엇갈린 핵심 매치업입니다. 시장은 {fav_name} 승률을 {fav_shin:.0f}퍼센트로 보지만, AI 모델은 {fav_mod:.0f}퍼센트로 {dir_ko} 평가했습니다.{risk_note}"
         elif primary == "OU_PATTERN":
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 승패 구도 못지않게 득점 흐름 시그널이 뚜렷합니다. AI 승률은 홈 {md_h:.0f}퍼센트 대 원정 {md_a:.0f}퍼센트로 형성됐으며, {mid_clean} 구간에서 {ou_lbl}이 강하게 포착됐습니다."
+            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 승패 구도 못지않게 득점 흐름 시그널이 뚜렷합니다. {win_stmt} 특히 화면의 득점 지표에서 AI {ou_lbl}이 강하게 포착됐습니다."
         elif primary == "VOLATILITY":
             r_clean = top_summary.replace("핵심 변수: ", "")
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 단순 승률표보다 하단 현장 변수가 승부를 가를 매치업입니다. AI 승률은 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트지만 {r_clean} 변수가 핵심 체크포인트로 떠올랐습니다."
-        elif primary == "DOMINANT":
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 전력 격차가 크게 벌어진 일방적 우세 구도입니다. 시장과 AI 모두 {fav_name} 쪽에 무게를 실었고, AI 승률은 {fav_mod:.0f}퍼센트 대 {dog_mod:.0f}퍼센트로 뚜렷한 차이를 보입니다.{elo_note or risk_note}"
-        elif primary == "CLEAR_EDGE":
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 {fav_name} 쪽으로 무게추가 분명히 기운 승부입니다. AI 모델 기준 홈 {md_h:.0f}퍼센트 대 원정 {md_a:.0f}퍼센트로 {fav_name} 우세가 선명하게 나타납니다.{elo_note or risk_note}"
-        elif primary == "TIGHT_CLASH":
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 AI 모델 기준 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트로 어느 한쪽으로 쉽게 기울지 않는 진정한 박빙 승부입니다.{risk_note or ' 무승부 구간까지 함께 열어두고 세밀한 지표를 따져봐야 할 대결입니다.'}"
+            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 단순 승률표보다 하단 현장 변수를 꼭 함께 봐야 할 매치업입니다. {win_stmt} 여기에 {_format_risk_phrase(r_clean)} 핵심 체크포인트로 떠올랐습니다."
         else:
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 AI 모델 기준 홈 {md_h:.0f}퍼센트 대 원정 {md_a:.0f}퍼센트로 {i_ga(fav_name)} 근소한 우세를 잡은 구도입니다.{elo_note or risk_note}"
+            # R5_LUCK, DOMINANT, CLEAR_EDGE, TIGHT_CLASH, SLIGHT_EDGE 모두 실제 tier에 맞는 win_stmt 사용!
+            extra_a = elo_note or risk_note
+            if not extra_a and tier == "TIGHT_CLASH":
+                extra_a = " 무승부 구간까지 함께 열어두고 세밀한 지표를 따져봐야 할 대결입니다."
+            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 {win_stmt}{extra_a}"
 
-        # ---- Slide B 대본 (오직 Slide B 화면 내용만: 최근 5경기 유효슈팅, 기대득실, 승점 vs 기대승점 거품/불운, 하단 핵심 포인트. 승률 % 절대 반복 금지!) ----
+        # ---- Slide B 대본 (오직 Slide B 화면 내용만, '대' 발음 완전 배제 -> '득점 X, 실점 Y' 자연 휴지, 승률 % 절대 반복 금지!) ----
         if has_r5:
             sot_net_h, sot_net_a = sot_h - sota_h, sot_a - sota_a
             xg_net_h, xg_net_a = xg_h - xga_h, xg_a - xga_a
-            # 1) 슈팅 & 기대득실 스토리
+            # 1) 슈팅 & 기대득실 스토리 (어색한 '몇 대 몇' 완전 제거!)
             if abs(sot_net_h - sot_net_a) >= 1.2:
                 s_lead = ko_h if sot_net_h > sot_net_a else ko_a
                 s_val, sa_val = (sot_h, sota_h) if sot_net_h > sot_net_a else (sot_a, sota_a)
                 o_nm = ko_a if s_lead == ko_h else ko_h
                 o_val, oa_val = (sot_a, sota_a) if s_lead == ko_h else (sot_h, sota_h)
                 b1 = f"최근 5경기 실전 지표를 보면 {eun_neun(s_lead)} 경기당 유효슈팅 {s_val:.1f}개에 허용 {sa_val:.1f}개로 공수 균형이 탄탄한 반면, {eun_neun(o_nm)} 유효슈팅 {o_val:.1f}개에 허용 {oa_val:.1f}개로 밀리는 흐름입니다."
+            elif abs(sot_h - sot_a) >= 0.8:
+                att_lead = ko_h if sot_h > sot_a else ko_a
+                b1 = f"최근 5경기 실전 슈팅에서는 {ko_h} 경기당 유효슈팅 {sot_h:.1f}개, {ko_a} {sot_a:.1f}개로 {i_ga(att_lead)} 공격 빈도에서 앞서고 있으며, 기대득실은 {ko_h} 득점 {xg_h:.2f}, 실점 {xga_h:.2f}, {ko_a} 득점 {xg_a:.2f}, 실점 {xga_a:.2f}입니다."
             else:
-                b1 = f"최근 5경기 실전 슈팅에서는 {ko_h} 경기당 유효슈팅 {sot_h:.1f}개, {ko_a} {sot_a:.1f}개로 팽팽하게 맞서고 있으며 기대득실 흐름은 {ko_h} {xg_h:.2f} 대 {xga_h:.2f}, {ko_a} {xg_a:.2f} 대 {xga_a:.2f}입니다."
+                b1 = f"최근 5경기 실전 슈팅에서는 {ko_h} 경기당 유효슈팅 {sot_h:.1f}개, {ko_a} {sot_a:.1f}개로 팽팽하게 맞서고 있으며, 기대득실은 {ko_h} 득점 {xg_h:.2f}, 실점 {xga_h:.2f}, {ko_a} 득점 {xg_a:.2f}, 실점 {xga_a:.2f}입니다."
 
             # 2) 승점 vs 기대승점 (거품 / 불운 판정) 스토리
             if max(abs(dh), abs(da)) >= 2.0:
@@ -1743,7 +1784,7 @@ def _analyze_match_core(g, idx):
                     b3 = f"따라서 착시보다는 최근 5경기 공수 완성도가 높은 {xg_lead} 쪽의 주도권 장악 여부가 이번 경기의 가장 중요한 관전 포인트입니다."
                 else:
                     b2 = f"양 팀 모두 최근 5경기 실제 승점과 기대승점이 큰 착시 없이 나란히 움직이고 있어, 기록상 거품이나 극단적 불운은 적습니다."
-                    b3 = f"이처럼 최근 5경기 체력이 고르게 맞물린 경기에서는 초반 선제골과 후반 교체 카드 타이밍이 승부의 결정적 분수령이 됩니다."
+                    b3 = f"이처럼 최근 5경기 경기력이 고르게 맞물린 경기에서는 초반 선제골과 후반 교체 카드 타이밍이 승부의 결정적 분수령이 됩니다."
             sb = f"{b1} {b2} {b3}"
         else:
             sb = f"이 경기는 최근 5경기 세부 표본이 제한적인 만큼, 컵대회나 로테이션 영향을 감안해 경기 직전 확정 선발 라인업과 주축 공격진 출전 여부를 최우선으로 확인하시기 바랍니다."
@@ -1761,10 +1802,10 @@ def _analyze_match_core(g, idx):
         if any(("백투백" in r or "4일3" in r or "결장" in r) for r in risks):
             r_top = next((r for r in risks if any(k in r for k in ("백투백", "4일3", "결장"))), risks[0])
             signals.append((9.0, "FATIGUE", f"핵심 변수: {r_top}"))
-        if fav_mod >= 68.0:
-            signals.append((7.8, "DOMINANT", f"{fav_name} AI 승률 {fav_mod:.0f}% 압도적 우세"))
-        elif fav_mod >= 56.0:
-            signals.append((7.2, "CLEAR_EDGE", f"{fav_name} AI 승률 {fav_mod:.0f}% 우세"))
+        if ai_fav_mod >= 68.0:
+            signals.append((7.8, "DOMINANT", f"{ai_fav_name} AI 승률 {ai_fav_mod:.0f}% 압도적 우세"))
+        elif ai_fav_mod >= 56.0:
+            signals.append((7.2, "CLEAR_EDGE", f"{ai_fav_name} AI 승률 {ai_fav_mod:.0f}% 뚜렷한 우세"))
         else:
             signals.append((6.8, "TIGHT_CLASH", f"홈 {md_h:.0f}% vs 원정 {md_a:.0f}% 박빙 접전"))
         signals.sort(key=lambda x: x[0], reverse=True)
@@ -1778,24 +1819,26 @@ def _analyze_match_core(g, idx):
         elif primary == "BOUNDARY_L10":
             lead = ko_h if (l10_h or 0) > (l10_a or 0) else ko_a
             core_takeaway = f"박빙 경계 핵심 · 최근 10G 흐름 {ko_h} {l10_h}승 vs {ko_a} {l10_a}승"
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 AI 승률이 홈 {md_h:.0f}퍼센트 대 원정 {md_a:.0f}퍼센트로 50대 50에 가까운 박빙 구도입니다."
-            sb = f"세부 지표를 열어보면 최근 10경기 흐름이 {ko_h} {l10_h}승 대 {ko_a} {l10_a}승으로 {i_ga(lead)} 확실히 앞서 있습니다. 이런 박빙 대결에서는 최근 상승세를 탄 팀의 4쿼터 클러치 집중력과 외곽 수비력을 우선 확인하시기 바랍니다."
+            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 AI 승률이 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트로 팽팽한 박빙 구도입니다."
+            sb = f"세부 지표를 열어보면 최근 10경기 흐름이 {ko_h} {l10_h}승, {ko_a} {l10_a}승으로 {i_ga(lead)} 확실히 앞서 있습니다. 이런 박빙 대결에서는 최근 상승세를 탄 팀의 4쿼터 클러치 집중력과 외곽 수비력을 우선 확인하시기 바랍니다."
         elif primary == "OU_PATTERN":
             mc = mid_clean.replace(f"· {ou_lbl}", "").strip()
             core_takeaway = f"AI {ou_lbl} 포착 · {mc}"
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 승패 구도 못지않게 총점 흐름이 돋보입니다. AI 승률은 {fav_name} {fav_mod:.0f}퍼센트 우세이며, {ou_lbl} 시그널이 강하게 잡혔습니다."
+            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 승패 구도 못지않게 총점 흐름이 돋보입니다. AI 승률은 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트이며, {ou_lbl} 시그널이 강하게 잡혔습니다."
             sb = f"상세 지표에서 양 팀의 실효 야투율과 3점 성공률, 그리고 경기 템포가 뚜렷한 방향을 가리키고 있습니다. 수비 로테이션 강도와 외곽 슛 감각이 초반부터 살아나는지 지켜보는 것이 핵심입니다."
         elif primary == "FATIGUE":
             r_clean = top_summary.replace("핵심 변수: ", "")
             core_takeaway = f"일정·결장 변수 주목 · {r_clean}"
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 AI 승률 {fav_name} {fav_mod:.0f}퍼센트 구도지만, 하단 변수 칩에 뜬 {r_clean} 변수가 훨씬 크게 작용할 매치업입니다."
+            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 AI 승률 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트 구도지만, 하단 변수 칩에 뜬 {_format_risk_phrase(r_clean)} 크게 작용할 매치업입니다."
             sb = f"상세 공수 효율 지표와 함께 최근 10경기 흐름, 그리고 경기 직전 확정 부상자 리포트를 반드시 대조하셔야 합니다. 일정 피로가 누적된 쪽은 4쿼터 외곽 수비와 리바운드 집중력이 급격히 떨어질 수 있습니다."
         else:
-            core_takeaway = f"{fav_name} 효율 우세 · 외곽 슈팅과 수비 상성 체크"
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 AI 효율 모델 기준 홈 {md_h:.0f}퍼센트 대 원정 {md_a:.0f}퍼센트로 {fav_name} 쪽이 우위를 점한 매치업입니다."
+            tier_ko = "압도적 우세" if ai_fav_mod >= 68.0 else ("뚜렷한 우세" if ai_fav_mod >= 56.0 else "팽팽한 접전")
+            core_takeaway = f"{ai_fav_name} {tier_ko} · 외곽 슈팅과 수비 상성 체크"
+            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 AI 효율 모델 기준 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트로 {ai_fav_name} 쪽이 {tier_ko}를 보이는 매치업입니다."
             sb = f"상세 지표에서는 양 팀의 순 효율 마진과 3점 성공률, 그리고 상대 3점 허용률의 공수 상성이 승부를 가를 전망입니다. 리그 전체 30팀 기준 외곽 수비 순위 격차를 중심으로 관전해 보시기 바랍니다."
 
     g["primary_angle"] = primary
+    g["win_tier"] = tier
     g["core_signals"] = [s[2] for s in signals[:3]]
     g["core_takeaway"] = core_takeaway
     g["script_a"] = sa
@@ -1833,6 +1876,7 @@ def enhance_scripts_with_gemini(games, sport, date_range_ko, window_label=""):
                     "market_win_a": g.get("shin_a"),
                     "ai_win_h": g.get("mod_h"),
                     "ai_win_a": g.get("mod_a"),
+                    "win_tier": g.get("win_tier"),
                     "fav": g.get("fav_name"),
                     "gap_pp": g.get("gap"),
                     "ou_pattern": g.get("ou_label") or "없음",
@@ -1844,16 +1888,16 @@ def enhance_scripts_with_gemini(games, sport, date_range_ko, window_label=""):
             }
             if sport == "soccer" and g.get("has_r5"):
                 item["slide_b_data"] = {
-                    "r5_sot_home": f"공격 {g.get('r5_sot_h', 0):.1f} / 허용 {g.get('r5_sota_h', 0):.1f}",
-                    "r5_sot_away": f"공격 {g.get('r5_sot_a', 0):.1f} / 허용 {g.get('r5_sota_a', 0):.1f}",
-                    "r5_xg_home": f"기대득점 {g.get('r5_xg_h', 0):.2f} / 기대실점 {g.get('r5_xga_h', 0):.2f}",
-                    "r5_xg_away": f"기대득점 {g.get('r5_xg_a', 0):.2f} / 기대실점 {g.get('r5_xga_a', 0):.2f}",
-                    "r5_pts_vs_xpts_home": f"실제 승점 {g.get('r5_pts_h', 0):.0f} vs 기대승점 {g.get('r5_xpts_h', 0):.1f} (차이 {g.get('r5_diff_h', 0):+.1f})",
-                    "r5_pts_vs_xpts_away": f"실제 승점 {g.get('r5_pts_a', 0):.0f} vs 기대승점 {g.get('r5_xpts_a', 0):.1f} (차이 {g.get('r5_diff_a', 0):+.1f})",
+                    "r5_sot_home": f"공격 {g.get('r5_sot_h', 0):.1f}, 허용 {g.get('r5_sota_h', 0):.1f}",
+                    "r5_sot_away": f"공격 {g.get('r5_sot_a', 0):.1f}, 허용 {g.get('r5_sota_a', 0):.1f}",
+                    "r5_xg_home": f"기대득점 {g.get('r5_xg_h', 0):.2f}, 기대실점 {g.get('r5_xga_h', 0):.2f}",
+                    "r5_xg_away": f"기대득점 {g.get('r5_xg_a', 0):.2f}, 기대실점 {g.get('r5_xga_a', 0):.2f}",
+                    "r5_pts_vs_xpts_home": f"실제 승점 {g.get('r5_pts_h', 0):.0f}, 기대승점 {g.get('r5_xpts_h', 0):.1f} (차이 {g.get('r5_diff_h', 0):+.1f})",
+                    "r5_pts_vs_xpts_away": f"실제 승점 {g.get('r5_pts_a', 0):.0f}, 기대승점 {g.get('r5_xpts_a', 0):.1f} (차이 {g.get('r5_diff_a', 0):+.1f})",
                 }
             elif sport == "nba":
                 item["slide_b_data"] = {
-                    "l10": f"홈 {g.get('l10_h', '-')} vs 원정 {g.get('l10_a', '-')}",
+                    "l10": f"홈 {g.get('l10_h', '-')}, 원정 {g.get('l10_a', '-')}",
                     "hero_cards": g.get("hero_cards", []),
                 }
             payload_games.append(item)
@@ -1863,17 +1907,17 @@ def enhance_scripts_with_gemini(games, sport, date_range_ko, window_label=""):
 
 [대상 일정] {date_range_ko} {window_label} {sport_kr} (전체 {len(games)}경기 중 {start + 1}~{start + len(chunk)}번 경기)
 
-[화면-나레이션 100% 분리 절대 규칙]
-1. **script_a (화면 A 전용 · 2~3문장 · 공백 포함 95~145자)**:
-   - 오직 `slide_a_data`에 있는 정보만 말하세요: 매치업, 엘로/전적, 시장 승률 vs AI 승률 구도(격차), 예상 xG/득점 패턴, 하단 변수 칩.
-   - **절대 금지**: 아직 화면 B가 나오기 전이므로 최근 5경기 유효슈팅·기대득실·승점/기대승점(r5)을 절대 먼저 언급하지 마세요!
-   - **승률 표현 정확성**: AI 승률 차이가 20%p 이상이거나 한쪽이 50% 이상이면 절대 "박빙"이라고 부르지 마세요. 반드시 "뚜렷한 우세" 또는 "일방적 우세"로 표현하세요. "박빙"은 양 팀 AI 승률 차이가 12%p 이하이고 둘 다 48% 미만일 때만 사용하세요.
-2. **script_b (화면 B 전용 · 3~4문장 · 공백 포함 155~220자)**:
-   - 오직 `slide_b_data`에 있는 정보만 깊이 있게 분석하세요: (축구) 최근 5경기 유효슈팅 공수 비교, 기대득실 비교, 실제 승점 vs 기대승점(거품/불운 여부)을 구체적 숫자와 함께 짚고 왜 이 지표가 이번 경기 승부처인지 명쾌한 관전 결론으로 마무리하세요. (NBA) 최근 10경기 흐름과 18대 핵심 공수 매치업 지표로 구체적 분석과 관전 결론을 내세요.
+[화면-나레이션 100% 분리 및 발음 절대 규칙]
+1. **숫자 사이 '대' 절대 사용 금지**: TTS 발음이 어색하므로 "1.05 대 1.86", "홈 59% 대 원정 19%"처럼 숫자 사이에 '대'를 절대 쓰지 마세요! 반드시 "홈 59퍼센트, 원정 19퍼센트", "기대득점 1.05, 기대실점 1.86"처럼 항목명과 쉼표로 자연스럽게 끊어 쓰세요.
+2. **script_a (화면 A 전용 · 2~3문장 · 공백 포함 95~145자)**:
+   - 오직 `slide_a_data`에 있는 정보만 말하세요: 매치업, 엘로/전적, 시장 승률 vs AI 승률 구도, 예상 득점 패턴, 하단 변수 칩.
+   - **절대 금지**: 아직 화면 B가 나오기 전이므로 최근 5경기 유효슈팅·기대득실·승점/기대승점을 절대 먼저 언급하지 마세요!
+   - **승률 격차 표현 정확성**: `win_tier`가 `DOMINANT`면 "압도적 우세", `CLEAR_EDGE`면 "뚜렷한 우세", `TIGHT_CLASH`일 때만 "박빙", `SLIGHT_EDGE`일 때만 "근소 우세"로 정확히 표현하세요.
+3. **script_b (화면 B 전용 · 3~4문장 · 공백 포함 155~220자)**:
+   - 오직 `slide_b_data`에 있는 정보만 깊이 있게 분석하세요: (축구) 최근 5경기 유효슈팅 공수 비교, 기대득점·기대실점 비교, 실제 승점과 기대승점(거품/불운 여부)을 구체적 숫자와 함께 짚고 명쾌한 관전 결론으로 마무리하세요. (NBA) 최근 10경기 흐름과 18대 핵심 공수 매치업 지표로 구체적 분석과 관전 결론을 내세요.
    - **절대 금지**: 화면 A에서 이미 보여주고 넘어온 시장 승률·AI 승률 퍼센트(%)를 화면 B에서 다시 반복하지 마세요!
-3. **core_takeaway (화면 B 하단 1줄 배너 · 공백 포함 26~44자, 이모지 금지)**: 이 경기에서 시청자가 기억해야 할 가장 날카로운 한 줄 핵심.
-4. **비반복·풍성한 해설**: 모든 경기의 도입 문장과 전개 방식을 다르게 쓰세요. 단순 나열 대신 "왜 이 수치가 중요한지" 핵심 의미를 짚어주세요.
-5. **보안·클린 규칙**: 제공된 JSON 수치만 사용(없는 선수명/사실 창작 금지), 내부 수식 비율(85:15, ±2.5%p 등) 금지, 베팅/배당/토토/폴더/픽/수익 등 사행성 단어 절대 금지.
+4. **core_takeaway (화면 B 하단 1줄 배너 · 공백 포함 26~44자, 이모지 금지)**: 이 경기에서 시청자가 기억해야 할 가장 날카로운 한 줄 핵심.
+5. **보안·클린 규칙**: 제공된 JSON 수치만 사용, 내부 수식 비율 금지, 베팅/배당/토토/폴더/픽/수익 등 사행성 단어 절대 금지.
 
 [출력 형식]
 반드시 아래 JSON 배열만 출력하세요 (마크다운 코드펜스 없이 순수 JSON):
@@ -1911,7 +1955,6 @@ def enhance_scripts_with_gemini(games, sport, date_range_ko, window_label=""):
                     sa = str(row.get("script_a") or "").strip()
                     sb = str(row.get("script_b") or "").strip()
                     ct = _clean_ui_text(str(row.get("core_takeaway") or "").strip())
-                    # 안전 검증: 사행성 단어 금지 + 화면 A에 5G 지표 침범 금지 + 화면 B에 승률% 반복 금지
                     bad_a = sport == "soccer" and any(k in sa for k in ("기대승점", "최근 5경기", "유효슈팅"))
                     bad_b = any(k in sb for k in ("AI 승률", "시장 승률", "에이아이 승률"))
                     if len(sa) >= 40 and len(sb) >= 70 and not bad_a and not bad_b and not any(b in (sa + sb + ct) for b in banned):
@@ -3000,7 +3043,7 @@ async def build_video(sport, max_games, out_root, window_mode="auto"):
     enhance_scripts_with_gemini(games, sport, date_range_ko, win_label_ko)
     thumb_hook, title_main, title_alts = generate_curiosity_titles(games, sport, date_label, window_mode=eff_window)
 
-    work = tempfile.mkdtemp(prefix=f"aj_v51_{sport}_")
+    work = tempfile.mkdtemp(prefix=f"aj_v52_{sport}_")
     slide_dir = os.path.join(work, "slides")
     audio_dir = os.path.join(work, "audio")
     clip_dir = os.path.join(work, "clips")
@@ -3130,7 +3173,7 @@ async def build_video(sport, max_games, out_root, window_mode="auto"):
         uf.write("👉 https://apexjudge.com\n")
 
     print(f"[LOGO] summary: real={_LOGO_STATS['real']}, fallback={_LOGO_STATS['fallback']}, missing={_LOGO_STATS['failed_keys']}")
-    print("v5.1 완료!", out_mp4, out_shorts, thumb_path, upload_txt)
+    print("v5.2 완료!", out_mp4, out_shorts, thumb_path, upload_txt)
 
 
 def main():
