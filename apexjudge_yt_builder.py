@@ -114,14 +114,30 @@ def _parse_l10_wins(val):
 
 def tts_clean(text):
     t = str(text or "")
+    # 구단 약어 발음 교정 (AS 로마 -> 에이에스 로마, AT 마드리드 -> 아틀레티코 마드리드 등)
+    t = re.sub(r"(?<![A-Za-z])AS\s+", "에이에스 ", t)
+    t = re.sub(r"(?<![A-Za-z])AC\s+", "에이씨 ", t)
+    t = re.sub(r"(?<![A-Za-z])AT\s+", "아틀레티코 ", t)
+    t = re.sub(r"(?<![A-Za-z])RB\s+", "아르베 ", t)
+    t = re.sub(r"(?<![A-Za-z])SC\s+", "에스씨 ", t)
+    t = re.sub(r"(?<![A-Za-z])SS\s+", "에스에스 ", t)
+    t = re.sub(r"(?<![A-Za-z])RC\s+", "아르세 ", t)
+    t = re.sub(r"(?<![A-Za-z])CD\s+", "세데 ", t)
+    t = re.sub(r"(?<![A-Za-z])OGC\s+", "오제세 ", t)
+    t = re.sub(r"(?<![A-Za-z])PSG(?![A-Za-z])", "파리 생제르맹", t)
+    t = re.sub(r"(?<![A-Za-z])LA\s+", "엘에이 ", t)
+    t = re.sub(r"(?<![A-Za-z])OKC(?![A-Za-z])", "오클라호마시티", t)
     t = re.sub(r"\bUtd\b", "유나이티드", t, flags=re.I)
     t = re.sub(r"\bFC\b", "", t, flags=re.I)
+    t = re.sub(r"\bCF\b", "", t, flags=re.I)
     t = t.replace("18대 핵심 지표", "열여덟 개 핵심 지표").replace("18대 AI 퀀트 지표", "열여덟 개 에이아이 퀀트 지표")
     t = t.replace("18대 지표", "열여덟 개 핵심 지표").replace("18대", "열여덟 개")
     t = t.replace("리그 30팀 순위", "리그 전체 삼십 개 팀 순위").replace("30팀 리그 순위", "삼십 개 팀 리그 순위")
     t = t.replace("30팀 순효율 순위", "삼십 개 팀 순효율 순위").replace("30팀 순위", "삼십 개 팀 순위").replace("30팀", "삼십 개 팀")
     t = t.replace("NBA", "엔비에이").replace("EPL", "이피엘").replace("UCL", "챔피언스리그")
-    t = t.replace("xG", "기대득점").replace("xPTS", "기대승점").replace("PSxG", "골키퍼 선방 마진")
+    t = re.sub(r"(?<![A-Za-z])AI(?![A-Za-z])", "에이아이", t)
+    t = re.sub(r"(?<![A-Za-z])Elo(?![A-Za-z])", "엘로", t, flags=re.I)
+    t = t.replace("xGA", "기대실점").replace("xG", "기대득점").replace("xPTS", "기대승점").replace("xPts", "기대승점").replace("PSxG", "골키퍼 선방 마진")
     t = t.replace("eFG%", "실효 야투율").replace("3P%", "3점 성공률").replace("OPP", "상대 허용")
     t = t.replace("%p", "퍼센트포인트").replace("%", "퍼센트")
     _d_map = {"0": "영", "1": "일", "2": "이", "3": "삼", "4": "사", "5": "오", "6": "육", "7": "칠", "8": "팔", "9": "구"}
@@ -187,9 +203,9 @@ def fnt(size, bold=True):
     return ImageFont.truetype(p, size) if p else ImageFont.load_default()
 
 
-def fetch_json(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; ApexJudgeYT/4.5)"})
-    with urllib.request.urlopen(req, timeout=25) as r:
+def fetch_json(url, timeout=25):
+    req = urllib.request.Request(url, headers={"User-Agent": CHROME_UA})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
@@ -231,7 +247,7 @@ STATIC_SOCCER_ESPN_IDS = {
     "juventus": 111, "lazio": 112, "lecce": 113, "monza": 4007, "napoli": 114,
     "parma": 115, "pisa": 3956, "roma": 104, "as roma": 104, "salernitana": 3245,
     "sampdoria": 2734, "sassuolo": 3997, "spezia": 4056, "torino": 239,
-    "udinese": 118, "venezia": 17501,
+    "udinese": 118, "venezia": 3242, "bari": 3229, "palermo": 2923, "brescia": 108,
     # Bundesliga
     "augsburg": 3841, "bayer leverkusen": 131, "leverkusen": 131,
     "bayern munich": 132, "bayern": 132, "bochum": 121, "borussia dortmund": 124,
@@ -250,7 +266,7 @@ STATIC_SOCCER_ESPN_IDS = {
     "nantes": 165, "nice": 2502, "ogc nice": 2502, "paris fc": 6851,
     "paris saint-germain": 160, "paris saint germain": 160, "psg": 160,
     "reims": 3243, "rennes": 169, "stade rennais": 169, "saint-etienne": 178,
-    "strasbourg": 180, "toulouse": 179,
+    "strasbourg": 180, "toulouse": 179, "troyes": 170, "estac troyes": 170, "clermont": 3171, "bordeaux": 159, "caen": 3172, "guingamp": 164, "amiens": 3234, "ajaccio": 3169, "bastia": 161, "grenoble": 3233, "rodez": 19538, "laval": 3237, "dunkerque": 18604, "pau": 19537,
     # Other UCL/UEL
     "ajax": 139, "psv": 148, "psv eindhoven": 148, "feyenoord": 142,
     "benfica": 1929, "porto": 437, "sporting cp": 2250, "sporting lisbon": 2250,
@@ -271,7 +287,7 @@ def _norm_team_key(s):
     t = _strip_accents(s).lower().strip()
     t = t.replace("&", " and ").replace("-", " ").replace(".", " ")
     t = re.sub(r"[^a-z0-9\s]", " ", t)
-    t = re.sub(r"(fc|cf|sc|ac|afc|bc|sv|tsg|vfb|vfl|rc|cd|ud|sd|as|ss|ssc|us|ogc|rcd|ca|de|club|deportivo|balompie|calcio|hotspur|wanderers|albion|hove)", " ", t)
+    t = re.sub(r"\b(fc|cf|sc|ac|afc|bc|sv|tsg|vfb|vfl|rc|cd|ud|sd|as|ss|ssc|us|ogc|rcd|ca|de|club|deportivo|balompie|calcio|hotspur|wanderers|albion|hove|estac|stade|olympique|real)\b", " ", t)
     return re.sub(r"\s+", " ", t).strip()
 
 
@@ -281,6 +297,57 @@ def _clean_ui_text(s):
     for ch in ("⚡", "🚨", "⚠️", "⚠", "🔥", "🧊", "★", "▶", "👉", "▼", "●", "▲", "🔴", "🟢", "🟡", "🔵", "🟠"):
         t = t.replace(ch, "")
     return re.sub(r"\s+", " ", t).strip()
+
+
+_LIVE_SEARCH_CACHE = {}
+
+
+def _search_live_soccer_logo(query_name):
+    """4단계 실시간 자가 치유 엠블럼 검색: ESPN 공용 검색 API -> TheSportsDB 무료 API"""
+    q = str(query_name or "").strip()
+    if not q:
+        return None
+    ck = q.lower()
+    if ck in _LIVE_SEARCH_CACHE:
+        return _LIVE_SEARCH_CACHE[ck]
+    import urllib.parse
+    q_enc = urllib.parse.quote(q)
+    # 4-A) ESPN Common Search API
+    try:
+        u = f"https://site.web.api.espn.com/apis/common/v3/search?query={q_enc}&limit=5&type=team"
+        d = fetch_json(u, timeout=8)
+        for item in (d.get("items") or []):
+            if str(item.get("sport", "")).lower() not in ("soccer", ""):
+                continue
+            tid = item.get("id")
+            if tid:
+                logo_u = f"https://a.espncdn.com/i/teamlogos/soccer/500/{tid}.png"
+                _LIVE_SEARCH_CACHE[ck] = logo_u
+                print(f"[LOGO] ESPN live search healed: {q} -> {logo_u}")
+                return logo_u
+            img_u = item.get("image")
+            if img_u and str(img_u).startswith("http"):
+                _LIVE_SEARCH_CACHE[ck] = img_u
+                print(f"[LOGO] ESPN live search healed: {q} -> {img_u}")
+                return img_u
+    except Exception:
+        pass
+    # 4-B) TheSportsDB Free API
+    try:
+        u = f"https://www.thesportsdb.com/api/v1/json/3/searchteams.php?t={q_enc}"
+        d = fetch_json(u, timeout=8)
+        for tm in (d.get("teams") or []):
+            if str(tm.get("strSport", "")).lower() != "soccer":
+                continue
+            badge = tm.get("strBadge") or tm.get("strTeamBadge") or ""
+            if badge and str(badge).startswith("http"):
+                _LIVE_SEARCH_CACHE[ck] = badge
+                print(f"[LOGO] TheSportsDB healed: {q} -> {badge}")
+                return badge
+    except Exception:
+        pass
+    _LIVE_SEARCH_CACHE[ck] = None
+    return None
 
 
 def _load_espn_soccer_logos():
@@ -305,11 +372,11 @@ def _load_espn_soccer_logos():
     except Exception as e:
         print(f"[LOGO] standings fetch warn: {e}")
 
-    # 2) 직접 ESPN API 폴백 (2부 리그·컵 대회 포함 14개 리그)
+    # 2) 직접 ESPN API (2부 리그·컵 대회 포함 16개 리그)
     leagues = (
         "eng.1", "eng.2", "esp.1", "esp.2", "ita.1", "ita.2",
         "ger.1", "ger.2", "fra.1", "fra.2", "ned.1", "por.1",
-        "uefa.champions", "uefa.europa",
+        "bel.1", "sco.1", "uefa.champions", "uefa.europa",
     )
     for lg in leagues:
         try:
@@ -356,7 +423,7 @@ def _resolve_soccer_logo_url(en_name):
         return lmap[norm]
     # 정적 테이블 우선 단어 매칭
     for k, tid in STATIC_SOCCER_ESPN_IDS.items():
-        if norm and (norm == k or k in norm or norm in k):
+        if norm and (norm == k or (len(k) >= 4 and k in norm) or (len(norm) >= 4 and norm in k)):
             return f"https://a.espncdn.com/i/teamlogos/soccer/500/{tid}.png"
     for k, v in lmap.items():
         if norm and len(norm) >= 4 and (norm in k or (len(k) >= 4 and k in norm)):
@@ -364,8 +431,15 @@ def _resolve_soccer_logo_url(en_name):
     toks = [w for w in norm.split() if len(w) >= 4]
     for w in toks:
         for k, v in lmap.items():
-            if re.search(rf"{re.escape(w)}", k):
+            if re.search(rf"\b{re.escape(w)}\b", k):
                 return v
+    # 4) 실시간 검색 API 자가 치유
+    healed = _search_live_soccer_logo(en_name)
+    if healed:
+        lmap[low] = healed
+        if norm:
+            lmap[norm] = healed
+        return healed
     return None
 
 
@@ -383,49 +457,62 @@ def _make_monogram_crest(label, size=180, bg=(16, 132, 92)):
     return im
 
 
-def get_logo(url, cache_dir, key, fallback_bg=(16, 132, 92)):
-    if not url:
-        _LOGO_STATS["fallback"] += 1
-        if key not in _LOGO_STATS["failed_keys"]:
-            _LOGO_STATS["failed_keys"].append(key)
-        return _make_monogram_crest(key, size=180, bg=fallback_bg)
+def _download_logo_to_path(url, p):
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": CHROME_UA,
+                    "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+                    "Referer": "https://www.espn.com/",
+                }
+            )
+            with urllib.request.urlopen(req, timeout=10) as r:
+                raw_bytes = r.read()
+            img = Image.open(BytesIO(raw_bytes)).convert("RGBA")
+            img.save(p)
+            return True
+        except Exception:
+            if attempt == 0:
+                time.sleep(0.35)
+    return False
+
+
+def get_logo(url, cache_dir, key, fallback_bg=(16, 132, 92), en_name=""):
     import hashlib
-    h = hashlib.md5(f"{key}|{url}".encode("utf-8")).hexdigest()[:12]
-    p = os.path.join(cache_dir, f"{re.sub(r'[^a-zA-Z0-9_-]', '_', str(key))}_{h}.png")
-    if not os.path.exists(p):
-        ok = False
-        for attempt in range(2):
-            try:
-                req = urllib.request.Request(
-                    url,
-                    headers={
-                        "User-Agent": CHROME_UA,
-                        "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-                        "Referer": "https://www.espn.com/",
-                    }
-                )
-                with urllib.request.urlopen(req, timeout=10) as r:
-                    raw_bytes = r.read()
-                img = Image.open(BytesIO(raw_bytes)).convert("RGBA")
-                img.save(p)
-                ok = True
+    urls_to_try = []
+    if url:
+        urls_to_try.append(url)
+    for try_idx in range(2):
+        if try_idx == 1:
+            # 1차 URL이 없거나 404 실패 시 실시간 검색 API로 자가 치유
+            q = en_name or key
+            healed = _search_live_soccer_logo(q)
+            if healed and healed not in urls_to_try:
+                urls_to_try.append(healed)
+            else:
                 break
-            except Exception as e:
-                if attempt == 1:
-                    print(f"[LOGO] download failed ({key} | {url}): {e}")
-                else:
-                    time.sleep(0.4)
-        if not ok:
-            _LOGO_STATS["fallback"] += 1
-            if key not in _LOGO_STATS["failed_keys"]:
-                _LOGO_STATS["failed_keys"].append(key)
-            return _make_monogram_crest(key, size=180, bg=fallback_bg)
-    try:
-        _LOGO_STATS["real"] += 1
-        return Image.open(p).convert("RGBA")
-    except Exception:
-        _LOGO_STATS["fallback"] += 1
-        return _make_monogram_crest(key, size=180, bg=fallback_bg)
+        if try_idx >= len(urls_to_try):
+            continue
+        cur_u = urls_to_try[try_idx]
+        h = hashlib.md5(f"{key}|{cur_u}".encode("utf-8")).hexdigest()[:12]
+        p = os.path.join(cache_dir, f"{re.sub(r'[^a-zA-Z0-9_-]', '_', str(key))}_{h}.png")
+        if not os.path.exists(p):
+            ok = _download_logo_to_path(cur_u, p)
+            if not ok:
+                print(f"[LOGO] download failed ({key} | {cur_u}) -> trying self-heal")
+                continue
+        try:
+            _LOGO_STATS["real"] += 1
+            return Image.open(p).convert("RGBA")
+        except Exception:
+            continue
+
+    _LOGO_STATS["fallback"] += 1
+    if key not in _LOGO_STATS["failed_keys"]:
+        _LOGO_STATS["failed_keys"].append(key)
+    return _make_monogram_crest(key, size=180, bg=fallback_bg)
 
 
 def paste_logo(canvas, logo, cx, cy, size):
@@ -527,6 +614,14 @@ def format_window_label_ko(window_mode):
         return "토 밤~일 아침"
     if window_mode == "sun_tue":
         return "일 밤~월화 아침"
+    return ""
+
+
+def format_window_spoken_ko(window_mode):
+    if window_mode == "sat_sun":
+        return "토요일 밤부터 일요일 아침 일정"
+    if window_mode == "sun_tue":
+        return "일요일 밤부터 화요일 아침 일정"
     return ""
 
 
@@ -1474,7 +1569,7 @@ def normalize_game(m, sport, idx=0, used_closers=None):
     mid_extra = f" · {ou_label}" if ou_label else ""
     return {
         "sport": "soccer",
-        "ko_h": ko_h, "ko_a": ko_a, "time": raw_t, "date_full": date_full,
+        "ko_h": ko_h, "ko_a": ko_a, "en_h": ht.get("en") or "", "en_a": at.get("en") or "", "elo_h": elo_obj.get("home"), "elo_a": elo_obj.get("away"), "over25": over25, "time": raw_t, "date_full": date_full,
         "league": lg,
         "logo_h": m.get("logo_h") or _resolve_soccer_logo_url(ht.get("en") or ""),
         "logo_a": m.get("logo_a") or _resolve_soccer_logo_url(at.get("en") or ""),
@@ -1503,21 +1598,26 @@ def normalize_game(m, sport, idx=0, used_closers=None):
     }
 
 
-# ==================== v5.0 CORE-POINT SYNTHESIS ENGINE (핵심 짚어주기) ====================
+# ==================== v5.1 CORE-POINT SYNTHESIS ENGINE (화면-나레이션 100% 일치 + 심층 핵심 해설) ====================
 def _analyze_match_core(g, idx):
     """각 경기에서 시청자가 가장 먼저 봐야 할 핵심 포인트 1~2개를 추출하고,
-    천편일률적인 템플릿 없이 경기 성격별(6가지 아키타입)로 완전히 다른 해설 대본을 생성."""
+    Slide A(승률·전력·변수)와 Slide B(최근 5G 실전 지표 / NBA 공수 매치업 + 핵심 정리)를
+    화면 내용과 100% 일치하게 분리하여 풍성한 비반복 해설 대본을 생성."""
     ko_h, ko_a = g["ko_h"], g["ko_a"]
     sh_h, sh_a = float(g.get("shin_h") or 50), float(g.get("shin_a") or 50)
     md_h, md_a = float(g.get("mod_h") or sh_h), float(g.get("mod_a") or sh_a)
     gap = float(g.get("gap") or 0.0)
-    fav_name = g.get("fav_name") or ko_h
-    fav_shin = float(g.get("fav_shin") or max(sh_h, sh_a))
+    win_diff = abs(md_h - md_a)
+    fav_name = g.get("fav_name") or (ko_h if md_h >= md_a else ko_a)
+    dog_name = ko_a if fav_name == ko_h else ko_h
+    fav_shin = float(g.get("fav_shin") or (sh_h if fav_name == ko_h else sh_a))
     fav_mod = float(g.get("fav_mod") or max(md_h, md_a))
+    dog_mod = md_a if fav_name == ko_h else md_h
     fav_diff = float(g.get("fav_diff") or (fav_mod - fav_shin))
     ou_pat = g.get("ou_pattern") or ""
     ou_lbl = g.get("ou_label") or ""
     risks = [_clean_ui_text(c) for c in (g.get("risk_chips") or []) if _clean_ui_text(c)]
+    mid_clean = _clean_ui_text(g.get("mid_line", ""))
 
     signals = []
     if g["sport"] == "soccer":
@@ -1530,8 +1630,10 @@ def _analyze_match_core(g, idx):
         xg_h, xga_h = float(g.get("r5_xg_h") or 0.0), float(g.get("r5_xga_h") or 0.0)
         xg_a, xga_a = float(g.get("r5_xg_a") or 0.0), float(g.get("r5_xga_a") or 0.0)
         has_r5 = bool(g.get("has_r5"))
+        elo_h = _safe_float(g.get("elo_h"))
+        elo_a = _safe_float(g.get("elo_a"))
 
-        # 점수화하여 이 경기만의 1순위 핵심 축 선정
+        # 1순위 핵심 축 점수화 (59% vs 19% 같은 명확한 우세 경기는 절대 TIGHT_CLASH로 분류하지 않음)
         if gap >= 5.5:
             signals.append((gap * 2.2, "MARKET_AI_GAP", f"시장({fav_shin:.0f}%) vs AI({fav_mod:.0f}%) {gap:.1f}%p 시각 차"))
         if has_r5 and max(abs(dh), abs(da)) >= 2.2:
@@ -1542,77 +1644,109 @@ def _analyze_match_core(g, idx):
                 kind = "거품 주의" if da > 0 else "불운 반등"
                 signals.append((abs(da) * 4.0, "R5_LUCK", f"{ko_a} 5G 승점 {pts_a:.0f} vs 기대 {xpts_a:.1f} ({kind})"))
         if ou_pat in ("high", "low"):
-            signals.append((9.5, "OU_PATTERN", f"AI {ou_lbl} 포착 ({_clean_ui_text(g.get('mid_line', ''))})"))
+            signals.append((9.5, "OU_PATTERN", f"AI {ou_lbl} 포착 ({mid_clean})"))
         if any(("피로" in r or "역습" in r or "변수" in r or "강수" in r) for r in risks):
             r_top = next((r for r in risks if any(k in r for k in ("피로", "역습", "변수", "강수"))), risks[0])
             signals.append((8.0, "VOLATILITY", f"핵심 변수: {r_top}"))
-        if fav_mod >= 63.0:
-            signals.append((7.5, "DOMINANT", f"{fav_name} AI 승률 {fav_mod:.0f}% 우세 구도"))
-        if abs(md_h - md_a) <= 10.0:
-            signals.append((7.0, "TIGHT_CLASH", f"홈 {md_h:.0f}% vs 원정 {md_a:.0f}% 팽팽한 접전"))
+        if fav_mod >= 65.0:
+            signals.append((7.8, "DOMINANT", f"{fav_name} AI 승률 {fav_mod:.0f}% 압도적 우세"))
+        elif fav_mod >= 50.0 or win_diff >= 20.0:
+            signals.append((7.2, "CLEAR_EDGE", f"{fav_name} AI 승률 {fav_mod:.0f}% vs {dog_name} {dog_mod:.0f}% 뚜렷한 우세"))
+        elif win_diff <= 12.0 and fav_mod < 48.0:
+            signals.append((7.0, "TIGHT_CLASH", f"홈 {md_h:.0f}% vs 원정 {md_a:.0f}% 팽팽한 박빙 접전"))
+        else:
+            signals.append((6.5, "SLIGHT_EDGE", f"{fav_name} AI 승률 {fav_mod:.0f}% 소폭 우세"))
 
         signals.sort(key=lambda x: x[0], reverse=True)
-        primary = signals[0][1] if signals else "TIGHT_CLASH"
-        top_summary = signals[0][2] if signals else f"{fav_name} 우세 구도"
-        second_summary = signals[1][2] if len(signals) > 1 else ""
+        primary = signals[0][1]
+        top_summary = signals[0][2]
 
         # 경기별 1줄 핵심 배너 (Slide B 하단 표시)
         if primary == "MARKET_AI_GAP":
             direction = "더 높게" if fav_diff > 0 else "더 신중하게"
-            core_takeaway = f"시장-AI {gap:.1f}%p 시각 차 · AI는 {fav_name} 승률을 {direction} 평가 ({fav_mod:.0f}%)"
+            core_takeaway = f"시장-AI {gap:.1f}%p 시각 차 · AI는 {fav_name} 승률을 {direction} 평가"
         elif primary == "R5_LUCK":
             t_nm, t_p, t_xp, t_d = (ko_h, pts_h, xpts_h, dh) if abs(dh) >= abs(da) else (ko_a, pts_a, xpts_a, da)
             tag_k = "득점 과열 거품 점검" if t_d > 0 else "결과보다 내용 탄탄·반등 주목"
             core_takeaway = f"최근 5G 착시 경보 · {t_nm} 승점 {t_p:.0f}점 vs 기대 {t_xp:.1f}점 ({tag_k})"
         elif primary == "OU_PATTERN":
-            mid_clean = _clean_ui_text(g.get("mid_line", "")).replace(f"· {ou_lbl}", "").strip()
-            core_takeaway = f"AI {ou_lbl} 포착 · {mid_clean}"
+            mc = mid_clean.replace(f"· {ou_lbl}", "").strip()
+            core_takeaway = f"AI {ou_lbl} 포착 · {mc}"
         elif primary == "VOLATILITY":
             core_takeaway = f"6축 변수 핵심 경기 · {top_summary.replace('핵심 변수: ', '')}"
         elif primary == "DOMINANT":
-            core_takeaway = f"{fav_name} 전력 우세(AI {fav_mod:.0f}%) · 이변 변수만 압축 체크"
+            core_takeaway = f"{fav_name} 전력 압도(AI {fav_mod:.0f}%) · 최근 5G 내용 일치 여부 점검"
+        elif primary == "CLEAR_EDGE":
+            core_takeaway = f"{fav_name} 뚜렷한 우세(AI {fav_mod:.0f}%) · 최근 5G 공격·수비 균형 체크"
+        elif primary == "TIGHT_CLASH":
+            core_takeaway = f"팽팽한 박빙 승부(AI {md_h:.0f}%:{md_a:.0f}%) · 최근 5G 결정력이 승부처"
         else:
-            core_takeaway = f"박빙 승부(AI {md_h:.0f}%:{md_a:.0f}%) · 최근 5G 결정력이 승부처"
+            core_takeaway = f"{fav_name} 근소 우세 구도 · 최근 5G 슈팅과 기대득실로 우열 점검"
 
-        # 아키타입별 비반복 폴백 대본 (경기당 2~3문장, 25~35초)
+        # ---- Slide A 대본 (오직 Slide A 화면 내용만: 승률 비교, Elo, 예상 xG/득점 패턴, 하단 변수 칩. 최근 5G 절대 언급 금지!) ----
+        elo_note = ""
+        if elo_h is not None and elo_a is not None and abs(elo_h - elo_a) >= 70:
+            elo_lead = ko_h if elo_h > elo_a else ko_a
+            elo_note = f" 기본 체급인 엘로 레이팅에서도 {i_ga(elo_lead)} {abs(elo_h - elo_a):.0f}점 앞서며 전력 차를 보여줍니다."
+        risk_note = ""
+        key_risk = next((r for r in risks if any(k in r for k in ("피로", "역습", "변수", "강수"))), "")
+        if key_risk:
+            risk_note = f" 하단 변수 칩에서는 {key_risk} 변수가 포착돼 경기 운영에 영향을 줄 수 있습니다."
+        elif ou_lbl:
+            risk_note = f" 함께 표시된 득점 흐름에서는 AI {ou_lbl}이 잡혀 있어 점수대 변화까지 눈여겨볼 구간입니다."
+
         if primary == "MARKET_AI_GAP":
-            dir_ko = "훨씬 높게" if fav_diff > 0 else "한 단계 낮춰"
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 시장과 AI의 시각이 크게 엇갈린 매치업입니다. 시장은 {fav_name} 승률을 {fav_shin:.0f}퍼센트로 보지만, AI는 {fav_mod:.0f}퍼센트로 {dir_ko} 평가했습니다."
-            if has_r5 and abs(sot_h - sot_a) >= 0.8:
-                sot_lead = ko_h if (sot_h - sota_h) >= (sot_a - sota_a) else ko_a
-                sb = f"이 차이를 만든 핵심은 최근 5경기 슈팅 내용으로, {eun_neun(sot_lead)} 유효슈팅 공수 밸런스에서 앞서 있습니다. {f'여기에 AI {ou_lbl}까지 포착돼 흐름 변화에 주목할 만합니다.' if ou_lbl else '사이트에서 최근 5경기 기대승점 흐름까지 함께 대조해 보시기 바랍니다.'}"
-            else:
-                sb = f"단순 인지도보다 최근 경기 내용과 6축 변수가 반영된 결과입니다. {f'특히 {ou_lbl} 신호가 함께 떴다는 점까지 눈여겨보세요.' if ou_lbl else '상세 지표에서 양 팀의 기대득점 차이를 먼저 확인해 보시기 바랍니다.'}"
-        elif primary == "R5_LUCK":
-            t_nm, t_p, t_xp, t_d = (ko_h, pts_h, xpts_h, dh) if abs(dh) >= abs(da) else (ko_a, pts_a, xpts_a, da)
-            if t_d > 0:
-                sa = f"{wa_gwa(ko_h)} {ko_a} 경기에서 가장 먼저 볼 포인트는 최근 성적의 착시 여부입니다. {eun_neun(t_nm)} 최근 5경기 승점이 {t_p:.0f}점이지만 경기 내용 기준 기대승점은 {t_xp:.1f}점에 그쳤습니다."
-                sb = f"결과보다 내용이 다소 과열돼 있어, 숫자만 믿기보다 유효슈팅과 실점 기대치를 꼭 점검해야 합니다. AI 승률은 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트로 형성됐습니다."
-            else:
-                sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 겉보기 순위표보다 경기 내용에 주목해야 합니다. {eun_neun(t_nm)} 최근 5경기 승점이 {t_p:.0f}점이지만 기대승점은 {t_xp:.1f}점으로 불운 구간을 지났습니다."
-                sb = f"찬스 창출 대비 골 운이 따르지 않았던 만큼 반등 여력이 열려 있습니다. {f'여기에 AI {ou_lbl}까지 포착돼 흐름 변화에 주목할 만합니다.' if ou_lbl else f'AI 모델은 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트로 보고 있습니다.'}"
+            dir_ko = "더 높게" if fav_diff > 0 else "한 단계 신중하게"
+            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 시장과 AI의 시각이 {gap:.1f}퍼센트포인트나 엇갈린 핵심 매치업입니다. 시장은 {fav_name} 승률을 {fav_shin:.0f}퍼센트로 보지만, AI 모델은 {fav_mod:.0f}퍼센트로 {dir_ko} 평가했습니다.{risk_note}"
         elif primary == "OU_PATTERN":
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 승패보다 득점 흐름이 가장 뚜렷한 매치업입니다. AI 모델이 {ou_lbl}을 포착하면서 득점대 시그널이 강하게 잡혔습니다."
-            xg_sum_str = _clean_ui_text(g.get("mid_line", "")).replace("· " + ou_lbl, "").strip()
-            sb = f"오늘 {xg_sum_str}로 양 팀의 공격 템포와 수비 노출도가 뚜렷하게 갈립니다. 승률은 {fav_name} 쪽이 AI 기준 {fav_mod:.0f}퍼센트로 앞서지만, 득점 흐름을 최우선으로 보시는 게 핵심입니다."
+            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 승패 구도 못지않게 득점 흐름 시그널이 뚜렷합니다. AI 승률은 홈 {md_h:.0f}퍼센트 대 원정 {md_a:.0f}퍼센트로 형성됐으며, {mid_clean} 구간에서 {ou_lbl}이 강하게 포착됐습니다."
         elif primary == "VOLATILITY":
             r_clean = top_summary.replace("핵심 변수: ", "")
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 전력표보다 현장 변수가 승부를 가를 가능성이 큰 경기입니다. 핵심 체크포인트로 {r_clean} 변수가 포착됐습니다."
-            sb = f"AI 승률은 홈 {md_h:.0f}퍼센트 대 원정 {md_a:.0f}퍼센트지만, 체력이나 전술 상성 변수가 작동하면 후반 흐름이 급변할 수 있습니다. 킥오프 직전 확정 선발과 6축 변수 칩을 꼭 확인하세요."
+            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 단순 승률표보다 하단 현장 변수가 승부를 가를 매치업입니다. AI 승률은 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트지만 {r_clean} 변수가 핵심 체크포인트로 떠올랐습니다."
         elif primary == "DOMINANT":
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 전력 격차가 분명하게 벌어진 매치업입니다. AI 모델이 {fav_name} 승률을 {fav_mod:.0f}퍼센트로 높게 평가했습니다."
-            if has_r5:
-                xg_lead = ko_h if (xg_h - xga_h) >= (xg_a - xga_a) else ko_a
-                sb = f"최근 5경기 기대득실에서도 {eun_neun(xg_lead)} 확실한 우위를 유지하고 있어 이변 가능성은 제한적입니다. {f'다만 AI {ou_lbl}이 잡혀 있어 점수 차 폭에 주목해 보세요.' if ou_lbl else '단, 선발 로테이션 여부만 경기 직전 가볍게 체크하시면 충분합니다.'}"
-            else:
-                sb = f"기본 전력과 시장·AI 합의가 한쪽으로 쏠린 만큼, 경기 직전 주축 결장 여부 정도만 확인하시면 핵심 파악이 끝납니다."
+            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 전력 격차가 크게 벌어진 일방적 우세 구도입니다. 시장과 AI 모두 {fav_name} 쪽에 무게를 실었고, AI 승률은 {fav_mod:.0f}퍼센트 대 {dog_mod:.0f}퍼센트로 뚜렷한 차이를 보입니다.{elo_note or risk_note}"
+        elif primary == "CLEAR_EDGE":
+            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 {fav_name} 쪽으로 무게추가 분명히 기운 승부입니다. AI 모델 기준 홈 {md_h:.0f}퍼센트 대 원정 {md_a:.0f}퍼센트로 {fav_name} 우세가 선명하게 나타납니다.{elo_note or risk_note}"
+        elif primary == "TIGHT_CLASH":
+            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 AI 모델 기준 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트로 어느 한쪽으로 쉽게 기울지 않는 진정한 박빙 승부입니다.{risk_note or ' 무승부 구간까지 함께 열어두고 세밀한 지표를 따져봐야 할 대결입니다.'}"
         else:
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 AI 기준 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트로 쉽게 기울지 않는 박빙 승부입니다."
-            if has_r5 and abs((xg_h - xga_h) - (xg_a - xga_a)) >= 0.35:
-                xg_lead = ko_h if (xg_h - xga_h) >= (xg_a - xga_a) else ko_a
-                sb = f"승률은 팽팽하지만 최근 5경기 기대득실 흐름은 {i_ga(xg_lead)} 한 발 앞서 있습니다. {f'여기에 AI {ou_lbl}까지 겹쳐 있어 선제골 시점이 승부처가 되겠습니다.' if ou_lbl else '선제골과 후반 교체 카드가 균형을 깰 핵심 열쇠입니다.'}"
+            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 AI 모델 기준 홈 {md_h:.0f}퍼센트 대 원정 {md_a:.0f}퍼센트로 {i_ga(fav_name)} 근소한 우세를 잡은 구도입니다.{elo_note or risk_note}"
+
+        # ---- Slide B 대본 (오직 Slide B 화면 내용만: 최근 5경기 유효슈팅, 기대득실, 승점 vs 기대승점 거품/불운, 하단 핵심 포인트. 승률 % 절대 반복 금지!) ----
+        if has_r5:
+            sot_net_h, sot_net_a = sot_h - sota_h, sot_a - sota_a
+            xg_net_h, xg_net_a = xg_h - xga_h, xg_a - xga_a
+            # 1) 슈팅 & 기대득실 스토리
+            if abs(sot_net_h - sot_net_a) >= 1.2:
+                s_lead = ko_h if sot_net_h > sot_net_a else ko_a
+                s_val, sa_val = (sot_h, sota_h) if sot_net_h > sot_net_a else (sot_a, sota_a)
+                o_nm = ko_a if s_lead == ko_h else ko_h
+                o_val, oa_val = (sot_a, sota_a) if s_lead == ko_h else (sot_h, sota_h)
+                b1 = f"최근 5경기 실전 지표를 보면 {eun_neun(s_lead)} 경기당 유효슈팅 {s_val:.1f}개에 허용 {sa_val:.1f}개로 공수 균형이 탄탄한 반면, {eun_neun(o_nm)} 유효슈팅 {o_val:.1f}개에 허용 {oa_val:.1f}개로 밀리는 흐름입니다."
             else:
-                sb = f"양 팀 지표가 전반적으로 팽팽하게 맞물려 있어 무승부 가능성까지 열어두고 봐야 하는 구간입니다. 킥오프 직전 선발 명단과 6축 변수에서 작은 균열이 생기는지 확인해 보세요."
+                b1 = f"최근 5경기 실전 슈팅에서는 {ko_h} 경기당 유효슈팅 {sot_h:.1f}개, {ko_a} {sot_a:.1f}개로 팽팽하게 맞서고 있으며 기대득실 흐름은 {ko_h} {xg_h:.2f} 대 {xga_h:.2f}, {ko_a} {xg_a:.2f} 대 {xga_a:.2f}입니다."
+
+            # 2) 승점 vs 기대승점 (거품 / 불운 판정) 스토리
+            if max(abs(dh), abs(da)) >= 2.0:
+                t_nm, t_p, t_xp, t_d = (ko_h, pts_h, xpts_h, dh) if abs(dh) >= abs(da) else (ko_a, pts_a, xpts_a, da)
+                if t_d > 0:
+                    b2 = f"특히 눈여겨볼 대목은 {t_nm}의 최근 5경기 승점이 {t_p:.0f}점인데 기대승점은 {t_xp:.1f}점에 머물러, 결과 대비 경기 내용에 거품이 끼어 있다는 점입니다."
+                    b3 = f"겉보기 연승이나 순위표만 믿기보다, 상대 압박 속에서 실제 찬스 창출력이 유지되는지 초반 경기 흐름을 꼭 점검하시기 바랍니다."
+                else:
+                    b2 = f"주목할 포인트는 {t_nm}의 최근 5경기 실제 승점이 {t_p:.0f}점에 그쳤지만 기대승점은 {t_xp:.1f}점으로, 경기력 대비 골 운이 유독 따르지 않았다는 점입니다."
+                    b3 = f"슈팅과 찬스 생산력이 살아있는 만큼 결정력만 정상 궤도로 돌아오면 언제든 반등할 수 있는 흐름으로 해석됩니다."
+            else:
+                xg_lead = ko_h if xg_net_h >= xg_net_a else ko_a
+                xg_d = abs(xg_net_h - xg_net_a)
+                if xg_d >= 0.45:
+                    b2 = f"기대득실 마진에서는 {i_ga(xg_lead)} 확실히 앞서고 있으며, 양 팀 모두 실제 승점과 기대승점이 큰 괴리 없이 실력대로 형성돼 있습니다."
+                    b3 = f"따라서 착시보다는 최근 5경기 공수 완성도가 높은 {xg_lead} 쪽의 주도권 장악 여부가 이번 경기의 가장 중요한 관전 포인트입니다."
+                else:
+                    b2 = f"양 팀 모두 최근 5경기 실제 승점과 기대승점이 큰 착시 없이 나란히 움직이고 있어, 기록상 거품이나 극단적 불운은 적습니다."
+                    b3 = f"이처럼 최근 5경기 체력이 고르게 맞물린 경기에서는 초반 선제골과 후반 교체 카드 타이밍이 승부의 결정적 분수령이 됩니다."
+            sb = f"{b1} {b2} {b3}"
+        else:
+            sb = f"이 경기는 최근 5경기 세부 표본이 제한적인 만큼, 컵대회나 로테이션 영향을 감안해 경기 직전 확정 선발 라인업과 주축 공격진 출전 여부를 최우선으로 확인하시기 바랍니다."
     else:
         # NBA
         l10_h = _parse_l10_wins(g.get("l10_h"))
@@ -1623,39 +1757,43 @@ def _analyze_match_core(g, idx):
             lead = ko_h if l10_h > l10_a else ko_a
             signals.append((13.0, "BOUNDARY_L10", f"박빙 경계 속 {lead} 최근 10G 흐름 우세 ({l10_h}승 vs {l10_a}승)"))
         if ou_pat in ("high", "low"):
-            signals.append((10.5, "OU_PATTERN", f"AI {ou_lbl} ({_clean_ui_text(g.get('mid_line', ''))})"))
+            signals.append((10.5, "OU_PATTERN", f"AI {ou_lbl} ({mid_clean})"))
         if any(("백투백" in r or "4일3" in r or "결장" in r) for r in risks):
             r_top = next((r for r in risks if any(k in r for k in ("백투백", "4일3", "결장"))), risks[0])
             signals.append((9.0, "FATIGUE", f"핵심 변수: {r_top}"))
         if fav_mod >= 68.0:
-            signals.append((7.5, "DOMINANT", f"{fav_name} AI 승률 {fav_mod:.0f}% 우세"))
+            signals.append((7.8, "DOMINANT", f"{fav_name} AI 승률 {fav_mod:.0f}% 압도적 우세"))
+        elif fav_mod >= 56.0:
+            signals.append((7.2, "CLEAR_EDGE", f"{fav_name} AI 승률 {fav_mod:.0f}% 우세"))
+        else:
+            signals.append((6.8, "TIGHT_CLASH", f"홈 {md_h:.0f}% vs 원정 {md_a:.0f}% 박빙 접전"))
         signals.sort(key=lambda x: x[0], reverse=True)
-        primary = signals[0][1] if signals else "BALANCED"
-        top_summary = signals[0][2] if signals else f"{fav_name} 우세"
+        primary = signals[0][1]
+        top_summary = signals[0][2]
 
         if primary == "MARKET_AI_GAP":
-            core_takeaway = f"시장-AI {gap:.1f}%p 시각 차 · AI 모델은 {fav_name} {fav_mod:.0f}% 평가"
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 시장 평가와 AI 효율 모델이 {gap:.1f}퍼센트포인트 엇갈린 핵심 매치업입니다."
-            sb = f"시장은 {fav_name} 승률을 {fav_shin:.0f}퍼센트로 보지만, AI는 최근 슈팅 효율과 공수 마진을 반영해 {fav_mod:.0f}퍼센트로 판단했습니다. {f'특히 AI {ou_lbl}까지 포착돼 템포 흐름도 함께 보세요.' if ou_lbl else '상세 지표의 외곽 수비 순위 차이를 꼭 확인해 보시기 바랍니다.'}"
+            core_takeaway = f"시장-AI {gap:.1f}%p 시각 차 · 공수 효율 격차 핵심 점검"
+            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 시장 평가와 AI 효율 모델이 {gap:.1f}퍼센트포인트 엇갈린 핵심 매치업입니다. 시장은 {fav_name} 승률을 {fav_shin:.0f}퍼센트로 보지만 AI는 {fav_mod:.0f}퍼센트로 판단했습니다."
+            sb = f"상세 매치업 지표를 보면 단순 승패 기록보다 슈팅 효율과 외곽 수비 순위 차이가 이 간극을 만들었습니다. {f'여기에 AI {ou_lbl}까지 포착돼 경기 템포가 빠르게 흘러갈지 주목해 보세요.' if ou_lbl else '양 팀의 실효 야투율과 상대 3점 허용률 상성이 승부처를 가를 핵심 포인트입니다.'}"
         elif primary == "BOUNDARY_L10":
             lead = ko_h if (l10_h or 0) > (l10_a or 0) else ko_a
             core_takeaway = f"박빙 경계 핵심 · 최근 10G 흐름 {ko_h} {l10_h}승 vs {ko_a} {l10_a}승"
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 승률이 50대 50에 가까운 박빙이지만, 최근 10경기 흐름에서 뚜렷한 힌트가 나왔습니다."
-            sb = f"{ko_h} {l10_h}승 대 {ko_a} {l10_a}승으로 {eun_neun(lead)} 최근 폼에서 확실히 앞서 있습니다. 이런 박빙 구간에서는 최근 흐름이 살아있는 쪽의 후반 집중력을 주목해 보세요."
+            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 AI 승률이 홈 {md_h:.0f}퍼센트 대 원정 {md_a:.0f}퍼센트로 50대 50에 가까운 박빙 구도입니다."
+            sb = f"세부 지표를 열어보면 최근 10경기 흐름이 {ko_h} {l10_h}승 대 {ko_a} {l10_a}승으로 {i_ga(lead)} 확실히 앞서 있습니다. 이런 박빙 대결에서는 최근 상승세를 탄 팀의 4쿼터 클러치 집중력과 외곽 수비력을 우선 확인하시기 바랍니다."
         elif primary == "OU_PATTERN":
-            mid_clean = _clean_ui_text(g.get("mid_line", "")).replace(f"· {ou_lbl}", "").strip()
-            core_takeaway = f"AI {ou_lbl} 포착 · {mid_clean}"
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 승패 못지않게 총점 흐름이 돋보이는 경기입니다. AI가 {ou_lbl}을 포착했습니다."
-            sb = f"{_clean_ui_text(g.get('mid_line', ''))} 흐름 속에서 양 팀 슈팅 효율과 경기 속도가 뚜렷한 방향을 가리키고 있습니다. 승률은 {fav_name} {fav_mod:.0f}퍼센트 우세 구도입니다."
+            mc = mid_clean.replace(f"· {ou_lbl}", "").strip()
+            core_takeaway = f"AI {ou_lbl} 포착 · {mc}"
+            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 승패 구도 못지않게 총점 흐름이 돋보입니다. AI 승률은 {fav_name} {fav_mod:.0f}퍼센트 우세이며, {ou_lbl} 시그널이 강하게 잡혔습니다."
+            sb = f"상세 지표에서 양 팀의 실효 야투율과 3점 성공률, 그리고 경기 템포가 뚜렷한 방향을 가리키고 있습니다. 수비 로테이션 강도와 외곽 슛 감각이 초반부터 살아나는지 지켜보는 것이 핵심입니다."
         elif primary == "FATIGUE":
             r_clean = top_summary.replace("핵심 변수: ", "")
             core_takeaway = f"일정·결장 변수 주목 · {r_clean}"
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 시즌 평균 기록보다 {r_clean} 변수가 훨씬 크게 작용할 매치업입니다."
-            sb = f"AI 모델은 {fav_name} 승률을 {fav_mod:.0f}퍼센트로 보고 있지만, 경기 직전 부상자 리포트와 4쿼터 체력 저하 여부를 반드시 확인하셔야 합니다."
+            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 AI 승률 {fav_name} {fav_mod:.0f}퍼센트 구도지만, 하단 변수 칩에 뜬 {r_clean} 변수가 훨씬 크게 작용할 매치업입니다."
+            sb = f"상세 공수 효율 지표와 함께 최근 10경기 흐름, 그리고 경기 직전 확정 부상자 리포트를 반드시 대조하셔야 합니다. 일정 피로가 누적된 쪽은 4쿼터 외곽 수비와 리바운드 집중력이 급격히 떨어질 수 있습니다."
         else:
-            core_takeaway = f"{fav_name} 효율 우세(AI {fav_mod:.0f}%) · 외곽 슛 대결 체크"
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 순 효율 마진에서 {fav_name} 쪽이 우위를 점한 매치업입니다. AI 승률은 {fav_mod:.0f}퍼센트입니다."
-            sb = f"3점 성공률과 상대 3점 허용률의 공수 상성에서 승부가 갈릴 전망이니, 사이트의 18대 지표에서 외곽 수비 순위를 가볍게 체크해 보세요."
+            core_takeaway = f"{fav_name} 효율 우세 · 외곽 슈팅과 수비 상성 체크"
+            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 AI 효율 모델 기준 홈 {md_h:.0f}퍼센트 대 원정 {md_a:.0f}퍼센트로 {fav_name} 쪽이 우위를 점한 매치업입니다."
+            sb = f"상세 지표에서는 양 팀의 순 효율 마진과 3점 성공률, 그리고 상대 3점 허용률의 공수 상성이 승부를 가를 전망입니다. 리그 전체 30팀 기준 외곽 수비 순위 격차를 중심으로 관전해 보시기 바랍니다."
 
     g["primary_angle"] = primary
     g["core_signals"] = [s[2] for s in signals[:3]]
@@ -1667,106 +1805,126 @@ def _analyze_match_core(g, idx):
 
 
 def enhance_scripts_with_gemini(games, sport, date_range_ko, window_label=""):
-    """GEMINI_API_KEY가 있으면 단일 배치 호출로 각 경기의 핵심 1~2가지만 짚어주는
-    자연스럽고 비반복적인 한국어 해설 대본(script_a, script_b, core_takeaway)을 생성."""
+    """GEMINI_API_KEY가 있으면 6경기씩 청크 배치 호출로(21경기 대용량 타임아웃 방지)
+    Slide A / Slide B 화면 내용과 100% 일치하는 풍성하고 비반복적인 한국어 해설 대본을 생성."""
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key or not games:
-        print("[SCRIPT] GEMINI_API_KEY 미설정 -> 아키타입 기반 핵심 폴백 대본 사용")
+        print("[SCRIPT] GEMINI_API_KEY 미설정 -> 아키타입 기반 심층 폴백 대본 사용")
         return games
 
-    payload_games = []
-    for i, g in enumerate(games, 1):
-        item = {
-            "idx": i,
-            "match": f"{g['ko_h']} vs {g['ko_a']}",
-            "league": g.get("league", ""),
-            "time_kst": g.get("time", ""),
-            "market_win_h": g.get("shin_h"),
-            "market_win_a": g.get("shin_a"),
-            "ai_win_h": g.get("mod_h"),
-            "ai_win_a": g.get("mod_a"),
-            "fav": g.get("fav_name"),
-            "gap_pp": g.get("gap"),
-            "ou_pattern": g.get("ou_label") or "없음",
-            "mid_line": _clean_ui_text(g.get("mid_line", "")),
-            "primary_angle": g.get("primary_angle"),
-            "core_signals": g.get("core_signals", []),
-            "risk_chips": [_clean_ui_text(c) for c in g.get("risk_chips", [])],
-        }
-        if sport == "soccer" and g.get("has_r5"):
-            item["r5"] = {
-                "sot": f"{g.get('r5_sot_h', 0):.1f}/{g.get('r5_sota_h', 0):.1f} vs {g.get('r5_sot_a', 0):.1f}/{g.get('r5_sota_a', 0):.1f}",
-                "xg": f"{g.get('r5_xg_h', 0):.2f}/{g.get('r5_xga_h', 0):.2f} vs {g.get('r5_xg_a', 0):.2f}/{g.get('r5_xga_a', 0):.2f}",
-                "pts_vs_xpts": f"홈 {g.get('r5_pts_h', 0):.0f}({g.get('r5_xpts_h', 0):.1f}) vs 원정 {g.get('r5_pts_a', 0):.0f}({g.get('r5_xpts_a', 0):.1f})",
-            }
-        elif sport == "nba":
-            item["l10"] = f"홈 {g.get('l10_h', '-')} vs 원정 {g.get('l10_a', '-')}"
-        payload_games.append(item)
-
     sport_kr = "NBA" if sport == "nba" else "유럽 축구"
-    prompt = f"""당신은 무료 AI 스포츠 데이터 사이트 '경기판단 챌린지(ApexJudge)'의 유튜브 메인 해설가입니다.
-시청자들이 사이트에서 18개 지표를 보고 헷갈리지 않도록, 각 경기에서 **가장 중요한 핵심 포인트 1~2가지만 콕 짚어 정리**해 주는 나레이션 대본을 작성하세요.
+    banned = ("베팅", "배팅", "배당", "토토", "폴더", "프로토", "수익률", "85:15", "±")
+    chunk_size = 6
+    total_applied = 0
 
-[대상 일정] {date_range_ko} {window_label} {sport_kr} ({len(games)}경기)
+    for start in range(0, len(games), chunk_size):
+        chunk = games[start:start + chunk_size]
+        payload_games = []
+        for offset, g in enumerate(chunk):
+            gi = start + offset + 1
+            item = {
+                "idx": gi,
+                "match": f"{g['ko_h']} vs {g['ko_a']}",
+                "league": g.get("league", ""),
+                "time_kst": g.get("time", ""),
+                "slide_a_data": {
+                    "elo_or_rec": f"{g.get('rec_h', '')} vs {g.get('rec_a', '')}",
+                    "market_win_h": g.get("shin_h"),
+                    "market_win_a": g.get("shin_a"),
+                    "ai_win_h": g.get("mod_h"),
+                    "ai_win_a": g.get("mod_a"),
+                    "fav": g.get("fav_name"),
+                    "gap_pp": g.get("gap"),
+                    "ou_pattern": g.get("ou_label") or "없음",
+                    "mid_line": _clean_ui_text(g.get("mid_line", "")),
+                    "risk_chips": [_clean_ui_text(c) for c in g.get("risk_chips", [])],
+                    "primary_angle": g.get("primary_angle"),
+                },
+                "slide_b_data": {},
+            }
+            if sport == "soccer" and g.get("has_r5"):
+                item["slide_b_data"] = {
+                    "r5_sot_home": f"공격 {g.get('r5_sot_h', 0):.1f} / 허용 {g.get('r5_sota_h', 0):.1f}",
+                    "r5_sot_away": f"공격 {g.get('r5_sot_a', 0):.1f} / 허용 {g.get('r5_sota_a', 0):.1f}",
+                    "r5_xg_home": f"기대득점 {g.get('r5_xg_h', 0):.2f} / 기대실점 {g.get('r5_xga_h', 0):.2f}",
+                    "r5_xg_away": f"기대득점 {g.get('r5_xg_a', 0):.2f} / 기대실점 {g.get('r5_xga_a', 0):.2f}",
+                    "r5_pts_vs_xpts_home": f"실제 승점 {g.get('r5_pts_h', 0):.0f} vs 기대승점 {g.get('r5_xpts_h', 0):.1f} (차이 {g.get('r5_diff_h', 0):+.1f})",
+                    "r5_pts_vs_xpts_away": f"실제 승점 {g.get('r5_pts_a', 0):.0f} vs 기대승점 {g.get('r5_xpts_a', 0):.1f} (차이 {g.get('r5_diff_a', 0):+.1f})",
+                }
+            elif sport == "nba":
+                item["slide_b_data"] = {
+                    "l10": f"홈 {g.get('l10_h', '-')} vs 원정 {g.get('l10_a', '-')}",
+                    "hero_cards": g.get("hero_cards", []),
+                }
+            payload_games.append(item)
 
-[절대 규칙]
-1. 천편일률적인 템플릿 반복 금지! 모든 경기의 첫 문장·전개 방식을 서로 다르게 쓰세요. ("먼저 최근 5경기 유효슈팅을 보면..." 같은 기계적 반복 절대 금지)
-2. 각 경기당 분량 엄수:
-   - script_a (1~2문장, 공백 포함 55~85자): 이 경기에서 가장 먼저 봐야 할 핵심 훅과 승률 구도
-   - script_b (2문장, 공백 포함 95~145자): 그 핵심을 뒷받침하는 숫자 1~2개와 시청자 관전 체크포인트
-   - core_takeaway (1줄 요약, 공백 포함 28~42자): 화면 하단 배너에 띄울 핵심 문구 (이모지 금지)
-3. 제공된 JSON 수치만 사용하세요. 없는 사실·선수명 지어내기 금지. 수치 차이가 크면 "앞섭니다", 비슷하면 "비슷합니다"로 정확히 표현.
-4. 내부 수식 비율·가중치(85:15, ±2.5%p 등) 언급 절대 금지.
-5. 베팅, 배당, 토토, 폴더, 픽, 수익, 배팅 등 사행성 단어 절대 금지 (100% 순수 스포츠 데이터 관전 분석 톤).
-6. TTS 낭독용 자연스러운 한국어 해요체/하십시오체 방송 톤. 기호(·, /, %, →) 대신 말로 읽기 좋게 쓰되 script_a/script_b는 자연스럽게 작성.
+        prompt = f"""당신은 무료 AI 스포츠 데이터 사이트 '경기판단 챌린지(ApexJudge)'의 유튜브 메인 해설가입니다.
+영상은 각 경기마다 [화면 A]와 [화면 B] 두 장으로 나뉘어 재생됩니다. 시청자가 현재 보고 있는 화면과 나레이션이 100% 일치하도록, 각 경기의 핵심을 깊이 있고 생동감 있게 짚어주는 대본을 작성하세요.
+
+[대상 일정] {date_range_ko} {window_label} {sport_kr} (전체 {len(games)}경기 중 {start + 1}~{start + len(chunk)}번 경기)
+
+[화면-나레이션 100% 분리 절대 규칙]
+1. **script_a (화면 A 전용 · 2~3문장 · 공백 포함 95~145자)**:
+   - 오직 `slide_a_data`에 있는 정보만 말하세요: 매치업, 엘로/전적, 시장 승률 vs AI 승률 구도(격차), 예상 xG/득점 패턴, 하단 변수 칩.
+   - **절대 금지**: 아직 화면 B가 나오기 전이므로 최근 5경기 유효슈팅·기대득실·승점/기대승점(r5)을 절대 먼저 언급하지 마세요!
+   - **승률 표현 정확성**: AI 승률 차이가 20%p 이상이거나 한쪽이 50% 이상이면 절대 "박빙"이라고 부르지 마세요. 반드시 "뚜렷한 우세" 또는 "일방적 우세"로 표현하세요. "박빙"은 양 팀 AI 승률 차이가 12%p 이하이고 둘 다 48% 미만일 때만 사용하세요.
+2. **script_b (화면 B 전용 · 3~4문장 · 공백 포함 155~220자)**:
+   - 오직 `slide_b_data`에 있는 정보만 깊이 있게 분석하세요: (축구) 최근 5경기 유효슈팅 공수 비교, 기대득실 비교, 실제 승점 vs 기대승점(거품/불운 여부)을 구체적 숫자와 함께 짚고 왜 이 지표가 이번 경기 승부처인지 명쾌한 관전 결론으로 마무리하세요. (NBA) 최근 10경기 흐름과 18대 핵심 공수 매치업 지표로 구체적 분석과 관전 결론을 내세요.
+   - **절대 금지**: 화면 A에서 이미 보여주고 넘어온 시장 승률·AI 승률 퍼센트(%)를 화면 B에서 다시 반복하지 마세요!
+3. **core_takeaway (화면 B 하단 1줄 배너 · 공백 포함 26~44자, 이모지 금지)**: 이 경기에서 시청자가 기억해야 할 가장 날카로운 한 줄 핵심.
+4. **비반복·풍성한 해설**: 모든 경기의 도입 문장과 전개 방식을 다르게 쓰세요. 단순 나열 대신 "왜 이 수치가 중요한지" 핵심 의미를 짚어주세요.
+5. **보안·클린 규칙**: 제공된 JSON 수치만 사용(없는 선수명/사실 창작 금지), 내부 수식 비율(85:15, ±2.5%p 등) 금지, 베팅/배당/토토/폴더/픽/수익 등 사행성 단어 절대 금지.
 
 [출력 형식]
 반드시 아래 JSON 배열만 출력하세요 (마크다운 코드펜스 없이 순수 JSON):
 [
-  {{"idx": 1, "core_takeaway": "...", "script_a": "...", "script_b": "..."}},
+  {{"idx": {start + 1}, "core_takeaway": "...", "script_a": "...", "script_b": "..."}},
   ...
 ]
 
 [경기 데이터]
 {json.dumps(payload_games, ensure_ascii=False)}"""
 
-    try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-        body = json.dumps({
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "temperature": 0.65,
-                "responseMimeType": "application/json",
-            }
-        }).encode("utf-8")
-        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=45) as resp:
-            res_data = json.loads(resp.read().decode("utf-8"))
-        cand = (res_data.get("candidates") or [{}])[0]
-        raw_txt = "".join(p.get("text", "") for p in (cand.get("content", {}).get("parts") or []))
-        raw_txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_txt.strip())
-        arr = json.loads(raw_txt)
-        if isinstance(arr, list):
-            banned = ("베팅", "배팅", "배당", "토토", "폴더", "프로토", "수익률", "85:15", "±")
-            by_idx = {int(x["idx"]): x for x in arr if isinstance(x, dict) and "idx" in x}
-            applied = 0
-            for i, g in enumerate(games, 1):
-                row = by_idx.get(i)
-                if not row:
-                    continue
-                sa = str(row.get("script_a") or "").strip()
-                sb = str(row.get("script_b") or "").strip()
-                ct = _clean_ui_text(str(row.get("core_takeaway") or "").strip())
-                if len(sa) >= 25 and len(sb) >= 40 and not any(b in (sa + sb + ct) for b in banned):
-                    g["script_a"] = sa
-                    g["script_b"] = sb
-                    g["script"] = f"{sa} {sb}"
-                    if len(ct) >= 8:
-                        g["core_takeaway"] = ct[:46]
-                    applied += 1
-            print(f"[SCRIPT] Gemini 2.5 Flash 핵심 요약 대본 적용 완료: {applied}/{len(games)}경기")
-    except Exception as e:
-        print(f"[SCRIPT] Gemini 배치 대본 생성 폴백 (사유: {e})")
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+            body = json.dumps({
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "temperature": 0.6,
+                    "responseMimeType": "application/json",
+                }
+            }).encode("utf-8")
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=50) as resp:
+                res_data = json.loads(resp.read().decode("utf-8"))
+            cand = (res_data.get("candidates") or [{}])[0]
+            raw_txt = "".join(p.get("text", "") for p in (cand.get("content", {}).get("parts") or []))
+            raw_txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_txt.strip())
+            arr = json.loads(raw_txt)
+            if isinstance(arr, list):
+                by_idx = {int(x["idx"]): x for x in arr if isinstance(x, dict) and "idx" in x}
+                for offset, g in enumerate(chunk):
+                    gi = start + offset + 1
+                    row = by_idx.get(gi)
+                    if not row:
+                        continue
+                    sa = str(row.get("script_a") or "").strip()
+                    sb = str(row.get("script_b") or "").strip()
+                    ct = _clean_ui_text(str(row.get("core_takeaway") or "").strip())
+                    # 안전 검증: 사행성 단어 금지 + 화면 A에 5G 지표 침범 금지 + 화면 B에 승률% 반복 금지
+                    bad_a = sport == "soccer" and any(k in sa for k in ("기대승점", "최근 5경기", "유효슈팅"))
+                    bad_b = any(k in sb for k in ("AI 승률", "시장 승률", "에이아이 승률"))
+                    if len(sa) >= 40 and len(sb) >= 70 and not bad_a and not bad_b and not any(b in (sa + sb + ct) for b in banned):
+                        g["script_a"] = sa
+                        g["script_b"] = sb
+                        g["script"] = f"{sa} {sb}"
+                        if len(ct) >= 8:
+                            g["core_takeaway"] = ct[:46]
+                        total_applied += 1
+        except Exception as e:
+            print(f"[SCRIPT] Gemini 청크({start + 1}~{start + len(chunk)}) 폴백 (사유: {e})")
+
+    print(f"[SCRIPT] Gemini 2.5 Flash 청크 심층 대본 적용 완료: {total_applied}/{len(games)}경기")
     return games
 
 
@@ -1972,8 +2130,8 @@ def render_thumbnail_v2(games, sport, date_label, thumb_hook, out_path, logo_dir
             hl_out = (251, 146, 60) if is_nba else (110, 231, 183)
             td.rounded_rectangle((bx0 + 14, ry + 4, bx1 - 14, ry + row_h - 4), radius=14, fill=hl_bg, outline=hl_out, width=2)
 
-        glh = get_logo(g.get("logo_h"), logo_dir, g["ko_h"])
-        gla = get_logo(g.get("logo_a"), logo_dir, g["ko_a"])
+        glh = get_logo(g.get("logo_h"), logo_dir, g["ko_h"], en_name=g.get("en_h", ""))
+        gla = get_logo(g.get("logo_a"), logo_dir, g["ko_a"], en_name=g.get("en_a", ""))
         l_sz = min(64, max(44, row_h - 22))
         paste_logo(th, glh, bx0 + 82, rcy, l_sz)
         paste_logo(th, gla, bx1 - 82, rcy, l_sz)
@@ -2118,8 +2276,8 @@ def render_intro_overview_frame(games, sport, date_label, logo_dir, progress=1.0
             rcy = ly + 38
             lx = 94 + dx
             idw.text((lx, ly + 18), g["time"], font=fnt(30, True), fill=LT_SUB)
-            glh = get_logo(g.get("logo_h"), logo_dir, g["ko_h"])
-            gla = get_logo(g.get("logo_a"), logo_dir, g["ko_a"])
+            glh = get_logo(g.get("logo_h"), logo_dir, g["ko_h"], en_name=g.get("en_h", ""))
+            gla = get_logo(g.get("logo_a"), logo_dir, g["ko_a"], en_name=g.get("en_a", ""))
             paste_logo(im, glh, lx + 146, rcy, 50)
             idw = ImageDraw.Draw(im)
             idw.text((lx + 184, ly + 16), g["ko_h"], font=fnt(33, True), fill=LT_INK)
@@ -2143,8 +2301,8 @@ def render_intro_overview_frame(games, sport, date_label, logo_dir, progress=1.0
             ly = 322 + row * row_step
             rcy = ly + 30
             idw.text((lx, ly + 14), g["time"], font=fnt(22, True), fill=LT_SUB)
-            glh = get_logo(g.get("logo_h"), logo_dir, g["ko_h"])
-            gla = get_logo(g.get("logo_a"), logo_dir, g["ko_a"])
+            glh = get_logo(g.get("logo_h"), logo_dir, g["ko_h"], en_name=g.get("en_h", ""))
+            gla = get_logo(g.get("logo_a"), logo_dir, g["ko_a"], en_name=g.get("en_a", ""))
             paste_logo(im, glh, lx + 92, rcy, 36)
             idw = ImageDraw.Draw(im)
             txt = f"{_short_team(g['ko_h'])} vs {_short_team(g['ko_a'])}"
@@ -2222,8 +2380,8 @@ def render_slide_a_frame(g, idx, total, logo_dir, progress=1.0):
     sd.ellipse((lcx - 94, lcy_logo - 94, lcx + 94, lcy_logo + 94), fill=(244, 250, 247), outline=(187, 235, 215), width=3)
     sd.ellipse((rcx - 94, lcy_logo - 94, rcx + 94, lcy_logo + 94), fill=(242, 247, 254), outline=(191, 219, 254), width=3)
 
-    lh = get_logo(g.get("logo_h"), logo_dir, g["ko_h"], fallback_bg=LT_GREEN)
-    la = get_logo(g.get("logo_a"), logo_dir, g["ko_a"], fallback_bg=LT_BLUE)
+    lh = get_logo(g.get("logo_h"), logo_dir, g["ko_h"], fallback_bg=LT_GREEN, en_name=g.get("en_h", ""))
+    la = get_logo(g.get("logo_a"), logo_dir, g["ko_a"], fallback_bg=LT_BLUE, en_name=g.get("en_a", ""))
     paste_logo(im, lh, lcx, lcy_logo, 148)
     paste_logo(im, la, rcx, lcy_logo, 148)
     sd = ImageDraw.Draw(im)
@@ -2457,8 +2615,8 @@ def render_shorts_graphics(games, sport, date_label, thumb_hook, short_dir, logo
 
     d1.ellipse((lcx - 86, 446 - 86, lcx + 86, 446 + 86), fill=(244, 250, 247), outline=(187, 235, 215), width=3)
     d1.ellipse((rcx - 86, 446 - 86, rcx + 86, 446 + 86), fill=(242, 247, 254), outline=(191, 219, 254), width=3)
-    lh = get_logo(hero.get("logo_h"), logo_dir, hero["ko_h"], fallback_bg=LT_GREEN)
-    la = get_logo(hero.get("logo_a"), logo_dir, hero["ko_a"], fallback_bg=LT_BLUE)
+    lh = get_logo(hero.get("logo_h"), logo_dir, hero["ko_h"], fallback_bg=LT_GREEN, en_name=hero.get("en_h", ""))
+    la = get_logo(hero.get("logo_a"), logo_dir, hero["ko_a"], fallback_bg=LT_BLUE, en_name=hero.get("en_a", ""))
     paste_logo(s1, lh, lcx, 446, 136)
     paste_logo(s1, la, rcx, 446, 136)
     d1 = ImageDraw.Draw(s1)
@@ -2578,8 +2736,8 @@ def render_shorts_graphics(games, sport, date_label, thumb_hook, short_dir, logo
     show_list = games[:6]
     for g_item in show_list:
         _draw_shadow_card(s3, (72, ly, SW - 72, ly + 114), 22, fill=(255, 255, 255, 252), outline=(220, 228, 238), width=2, shadow_alpha=14, offset=6)
-        glh = get_logo(g_item.get("logo_h"), logo_dir, g_item["ko_h"], fallback_bg=LT_GREEN)
-        gla = get_logo(g_item.get("logo_a"), logo_dir, g_item["ko_a"], fallback_bg=LT_BLUE)
+        glh = get_logo(g_item.get("logo_h"), logo_dir, g_item["ko_h"], fallback_bg=LT_GREEN, en_name=g_item.get("en_h", ""))
+        gla = get_logo(g_item.get("logo_a"), logo_dir, g_item["ko_a"], fallback_bg=LT_BLUE, en_name=g_item.get("en_a", ""))
         paste_logo(s3, glh, 138, ly + 57, 62)
         paste_logo(s3, gla, SW - 138, ly + 57, 62)
         d3 = ImageDraw.Draw(s3)
@@ -2685,33 +2843,21 @@ def _synth_gemini_tts(text, out_mp3, api_key, voice_name="Charon"):
                 os.remove(pp)
 
 
-async def synth_tts(text, out_mp3, voice="ko-KR-HyunsuMultilingualNeural", rate="+6%"):
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if api_key:
-        try:
-            _synth_gemini_tts(text, out_mp3, api_key)
-            await asyncio.sleep(0.6)
-            return
-        except Exception as e:
-            print(f"[TTS] Gemini TTS 폴백 -> edge-tts ({e})")
+async def synth_tts(text, out_mp3, voice="ko-KR-InJoonNeural", rate="+6%", pitch="+2Hz"):
+    """v5.1: 목소리 흔들림·발음 오류 원천 차단을 위해 가장 젊은 톤의 단일 음성(ko-KR-InJoonNeural)으로 100% 통일"""
     import edge_tts
     clean = tts_clean(text)
-    voices = []
-    for v in (voice, "ko-KR-InJoonNeural", "ko-KR-SunHiNeural"):
-        if v not in voices:
-            voices.append(v)
     last_err = None
-    for v in voices:
-        for attempt in range(1, 3):
-            try:
-                comm = edge_tts.Communicate(clean, v, rate=rate)
-                await comm.save(out_mp3)
-                await asyncio.sleep(0.6)
-                return
-            except Exception as e:
-                last_err = e
-                print(f"[TTS] edge-tts ({v}) 재시도 {attempt}/2 ({e})")
-                await asyncio.sleep(2.5 * attempt)
+    for attempt in range(1, 5):
+        try:
+            comm = edge_tts.Communicate(clean, voice, rate=rate, pitch=pitch)
+            await comm.save(out_mp3)
+            await asyncio.sleep(0.35)
+            return
+        except Exception as e:
+            last_err = e
+            print(f"[TTS] edge-tts ({voice}) 재시도 {attempt}/4 ({e})")
+            await asyncio.sleep(2.0 * attempt)
     raise last_err
 
 
@@ -2725,7 +2871,8 @@ def get_dur(audio_path):
 
 def render_motion_segment_mp4(frame_fn, audio_mp3, out_mp4, tmp_dir, motion_sec=1.0, fps=24):
     dur = get_dur(audio_mp3)
-    total_dur = max(dur + 0.45, motion_sec + 0.2)
+    # 24fps 프레임 경계에 맞춰 정확한 길이로 반올림 -> concat 시 누적 A/V 싱크 오차 0.00초!
+    total_dur = round(max(dur + 0.45, motion_sec + 0.25) * fps) / fps
     os.makedirs(tmp_dir, exist_ok=True)
 
     n_frames = max(2, int(round(motion_sec * fps)))
@@ -2737,7 +2884,7 @@ def render_motion_segment_mp4(frame_fn, audio_mp3, out_mp4, tmp_dir, motion_sec=
 
     mot_mp4 = os.path.join(tmp_dir, "mot.mp4")
     tail_mp4 = os.path.join(tmp_dir, "tail.mp4")
-    tail_dur = max(0.15, total_dur - motion_sec)
+    tail_dur = max(1.0 / fps, total_dur - (n_frames / fps))
 
     subprocess.run([
         "ffmpeg", "-y", "-framerate", str(fps), "-i", os.path.join(tmp_dir, "f_%03d.jpg"),
@@ -2745,7 +2892,7 @@ def render_motion_segment_mp4(frame_fn, audio_mp3, out_mp4, tmp_dir, motion_sec=
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     subprocess.run([
-        "ffmpeg", "-y", "-loop", "1", "-t", f"{tail_dur:.3f}", "-i", last_jpg,
+        "ffmpeg", "-y", "-loop", "1", "-t", f"{tail_dur:.6f}", "-i", last_jpg,
         "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-r", str(fps), tail_mp4
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -2758,24 +2905,30 @@ def render_motion_segment_mp4(frame_fn, audio_mp3, out_mp4, tmp_dir, motion_sec=
         "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", clist, "-c", "copy", vid_only
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    # 핵심 싱크 수정: 실제 인코딩된 vid_only 길이를 ffprobe로 실측 후 오디오를 정확히 그 길이까지 무음 패딩(apad)
+    exact_vid_dur = get_dur(vid_only)
     subprocess.run([
         "ffmpeg", "-y", "-i", vid_only, "-i", audio_mp3,
+        "-af", f"apad=whole_dur={exact_vid_dur:.6f}",
         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
-        "-t", f"{total_dur:.3f}", out_mp4
+        "-t", f"{exact_vid_dur:.6f}", out_mp4
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return total_dur
+    return exact_vid_dur
 
 
 def render_static_segment_mp4(img_path, audio_mp3, out_mp4, fps=24):
     dur = get_dur(audio_mp3)
-    total_dur = dur + 0.45
+    exact_dur = round((dur + 0.45) * fps) / float(fps)
     subprocess.run([
-        "ffmpeg", "-y", "-loop", "1", "-t", f"{total_dur:.3f}", "-i", img_path, "-i", audio_mp3,
-        "-vf", f"fade=t=in:st=0:d=0.22:color=0xF2F7FA,fade=t=out:st={max(0, total_dur - 0.18):.3f}:d=0.18:color=0xF2F7FA",
+        "ffmpeg", "-y", "-loop", "1", "-framerate", str(fps), "-t", f"{exact_dur:.6f}", "-i", img_path,
+        "-i", audio_mp3,
+        "-vf", f"fade=t=in:st=0:d=0.22:color=0xF2F7FA,fade=t=out:st={max(0, exact_dur - 0.18):.3f}:d=0.18:color=0xF2F7FA",
+        "-af", f"apad=whole_dur={exact_dur:.6f}",
         "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-r", str(fps),
-        "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-shortest", out_mp4
+        "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
+        "-t", f"{exact_dur:.6f}", out_mp4
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return total_dur
+    return exact_dur
 
 
 async def build_shorts_video(games, sport, date_label, thumb_hook, out_root, work, logo_dir, file_tag=""):
@@ -2847,7 +3000,7 @@ async def build_video(sport, max_games, out_root, window_mode="auto"):
     enhance_scripts_with_gemini(games, sport, date_range_ko, win_label_ko)
     thumb_hook, title_main, title_alts = generate_curiosity_titles(games, sport, date_label, window_mode=eff_window)
 
-    work = tempfile.mkdtemp(prefix=f"aj_v50_{sport}_")
+    work = tempfile.mkdtemp(prefix=f"aj_v51_{sport}_")
     slide_dir = os.path.join(work, "slides")
     audio_dir = os.path.join(work, "audio")
     clip_dir = os.path.join(work, "clips")
@@ -2873,7 +3026,7 @@ async def build_video(sport, max_games, out_root, window_mode="auto"):
     chapters = []
     cur_t = 0.0
 
-    win_spoken = f" {win_label_ko.replace('~', '부터 ')} 일정" if win_label_ko else ""
+    win_spoken = f" {format_window_spoken_ko(eff_window)}" if (sport == 'soccer' and format_window_spoken_ko(eff_window)) else ""
     if dev_intro_path:
         cp0 = os.path.join(clip_dir, "clip_00_dev.mp4")
         d0 = render_static_segment_mp4(dev_img_p, dev_intro_path, cp0)
@@ -2977,7 +3130,7 @@ async def build_video(sport, max_games, out_root, window_mode="auto"):
         uf.write("👉 https://apexjudge.com\n")
 
     print(f"[LOGO] summary: real={_LOGO_STATS['real']}, fallback={_LOGO_STATS['fallback']}, missing={_LOGO_STATS['failed_keys']}")
-    print("v5.0 완료!", out_mp4, out_shorts, thumb_path, upload_txt)
+    print("v5.1 완료!", out_mp4, out_shorts, thumb_path, upload_txt)
 
 
 def main():
