@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-ApexJudge (경기판단 챌린지) 주간 유튜브 자동 영상 생성기 v4.5
+ApexJudge (경기판단 챌린지) 유튜브 자동 영상 생성기 v5.4 (NBA 심층 수치 분석 · SunHi 단일 보이스)
 - v4.5 최신 수식·지표 동기화:
   1) NBA·축구 AI 다득점 패턴 / 저득점 패턴 배지(ou_pattern) 슬라이드·나레이션 전면 반영
   2) NBA 45~55% 박빙 경계 구간의 최근 10경기(L10) 모멘텀 흐름 자동 강조 (내부 가중치 비공개 원칙 준수)
@@ -1185,6 +1185,28 @@ def normalize_game(m, sport, idx=0, used_closers=None):
             "hero_cards": hero_cards,
             "risk_chips": risk_chips[:3],
             "gap": gap, "fav_name": fav_name, "fav_shin": fav_shin, "fav_mod": fav_mod,
+            "fav_diff": round(fav_mod - fav_shin, 1),
+            "efg_h": efg_h, "efg_a": efg_a,
+            "efg_rk_h": rk_h.get("efg"), "efg_rk_a": rk_a.get("efg"),
+            "opp_efg_h": opp_efg_h, "opp_efg_a": opp_efg_a,
+            "opp_efg_rk_h": rk_h.get("opp_efg"), "opp_efg_rk_a": rk_a.get("opp_efg"),
+            "tp_h": tp_h, "tp_a": tp_a,
+            "tp_rk_h": rk_h.get("tp_pct"), "tp_rk_a": rk_a.get("tp_pct"),
+            "opp_tp_h": opp_tp_h, "opp_tp_a": opp_tp_a,
+            "opp_tp_rk_h": rk_h.get("opp_tp_pct"), "opp_tp_rk_a": rk_a.get("opp_tp_pct"),
+            "net_h": net_h, "net_a": net_a,
+            "net_rk_h": rk_h.get("netrtg"), "net_rk_a": rk_a.get("netrtg"),
+            "pace_h": pace_h, "pace_a": pace_a,
+            "pace_rk_h": rk_h.get("pace"), "pace_rk_a": rk_a.get("pace"),
+            "l10_h": l10_h_str, "l10_a": l10_a_str,
+            "l10_w_h": l10_w_h, "l10_w_a": l10_w_a,
+            "inj_h_cnt": len(inj_h), "inj_a_cnt": len(inj_a),
+            "has_fatigue": bool(fat),
+            "fat_list": list(fat),
+            "fat_str": fat_str,
+            "proj_h": proj_h_f, "proj_a": proj_a_f,
+            "model_total": model_total,
+            "total_line": total_line_f,
             "story_priority": priority,
             "story_type": "gap" if gap >= 6.0 else ("fatigue" if fat else "rank"),
             "script_a": s1,
@@ -1640,15 +1662,25 @@ def _analyze_match_core(g, idx):
     risks = [_clean_ui_text(c) for c in (g.get("risk_chips") or []) if _clean_ui_text(c)]
     mid_clean = _clean_ui_text(g.get("mid_line", ""))
 
-    # 실제 AI 승률 격차 기반의 4단계 전력 판정 (어떤 아키타입이든 이 판정을 100% 일관 적용!)
-    if ai_fav_mod >= 65.0 or win_diff >= 40.0:
-        tier = "DOMINANT"
-    elif ai_fav_mod >= 50.0 or win_diff >= 20.0:
-        tier = "CLEAR_EDGE"
-    elif win_diff <= 12.0 and ai_fav_mod < 48.0:
-        tier = "TIGHT_CLASH"
+    # 실제 AI 승률 격차 기반의 4단계 전력 판정 (2지선다 NBA와 3지선다 축구 임계치 분리)
+    if g["sport"] == "nba":
+        if ai_fav_mod >= 68.0:
+            tier = "DOMINANT"
+        elif ai_fav_mod >= 58.0:
+            tier = "CLEAR_EDGE"
+        elif ai_fav_mod < 54.0:
+            tier = "TIGHT_CLASH"
+        else:
+            tier = "SLIGHT_EDGE"
     else:
-        tier = "SLIGHT_EDGE"
+        if ai_fav_mod >= 65.0 or win_diff >= 40.0:
+            tier = "DOMINANT"
+        elif ai_fav_mod >= 50.0 or win_diff >= 20.0:
+            tier = "CLEAR_EDGE"
+        elif win_diff <= 12.0 and ai_fav_mod < 48.0:
+            tier = "TIGHT_CLASH"
+        else:
+            tier = "SLIGHT_EDGE"
 
     signals = []
     if g["sport"] == "soccer":
@@ -1715,7 +1747,7 @@ def _analyze_match_core(g, idx):
 
         # ---- Slide A 대본 (오직 Slide A 화면 내용만, 승률 격차 표현은 무조건 tier 기준 100% 일치, '대' 발음 완전 배제!) ----
         elo_note = ""
-        if elo_h is not None and elo_a is not None and abs(elo_h - elo_a) >= 70:
+        if elo_h is not None and elo_a is not None and abs(elo_h - elo_a) >= 150:
             elo_lead = ko_h if elo_h > elo_a else ko_a
             elo_note = f" 기본 체급인 엘로 레이팅에서도 {i_ga(elo_lead)} {abs(elo_h - elo_a):.0f}점 앞서며 전력 차를 보여줍니다."
         risk_note = ""
@@ -1745,7 +1777,7 @@ def _analyze_match_core(g, idx):
             sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 단순 승률표보다 하단 현장 변수를 꼭 함께 봐야 할 매치업입니다. {win_stmt} 여기에 {_format_risk_phrase(r_clean)} 핵심 체크포인트로 떠올랐습니다."
         else:
             # R5_LUCK, DOMINANT, CLEAR_EDGE, TIGHT_CLASH, SLIGHT_EDGE 모두 실제 tier에 맞는 win_stmt 사용!
-            extra_a = elo_note or risk_note
+            extra_a = risk_note or elo_note
             if not extra_a and tier == "TIGHT_CLASH":
                 extra_a = " 무승부 구간까지 함께 열어두고 세밀한 지표를 따져봐야 할 대결입니다."
             sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 {win_stmt}{extra_a}"
@@ -1789,53 +1821,294 @@ def _analyze_match_core(g, idx):
         else:
             sb = f"이 경기는 최근 5경기 세부 표본이 제한적인 만큼, 컵대회나 로테이션 영향을 감안해 경기 직전 확정 선발 라인업과 주축 공격진 출전 여부를 최우선으로 확인하시기 바랍니다."
     else:
-        # NBA
-        l10_h = _parse_l10_wins(g.get("l10_h"))
-        l10_a = _parse_l10_wins(g.get("l10_a"))
+        # NBA v5.4 — 축구 수준 심층 수치 분석 (상투어 0% · 화면 A/B 100% 일치 · 피로/결장 정확 분리 · '대' 발음 0%)
+        efg_h, efg_a = _safe_float(g.get("efg_h")), _safe_float(g.get("efg_a"))
+        efg_rk_h, efg_rk_a = g.get("efg_rk_h"), g.get("efg_rk_a")
+        opp_efg_h, opp_efg_a = _safe_float(g.get("opp_efg_h")), _safe_float(g.get("opp_efg_a"))
+        opp_efg_rk_h, opp_efg_rk_a = g.get("opp_efg_rk_h"), g.get("opp_efg_rk_a")
+        tp_h, tp_a = _safe_float(g.get("tp_h")), _safe_float(g.get("tp_a"))
+        tp_rk_h, tp_rk_a = g.get("tp_rk_h"), g.get("tp_rk_a")
+        opp_tp_h, opp_tp_a = _safe_float(g.get("opp_tp_h")), _safe_float(g.get("opp_tp_a"))
+        opp_tp_rk_h, opp_tp_rk_a = g.get("opp_tp_rk_h"), g.get("opp_tp_rk_a")
+        net_h, net_a = float(g.get("net_h") or 0.0), float(g.get("net_a") or 0.0)
+        net_rk_h, net_rk_a = g.get("net_rk_h"), g.get("net_rk_a")
+        pace_h, pace_a = float(g.get("pace_h") or 99.5), float(g.get("pace_a") or 99.5)
+        pace_rk_h, pace_rk_a = g.get("pace_rk_h"), g.get("pace_rk_a")
+
+        l10_h = g.get("l10_w_h") if g.get("l10_w_h") is not None else _parse_l10_wins(g.get("l10_h"))
+        l10_a = g.get("l10_w_a") if g.get("l10_w_a") is not None else _parse_l10_wins(g.get("l10_a"))
+        inj_h_cnt = int(g.get("inj_h_cnt") or 0)
+        inj_a_cnt = int(g.get("inj_a_cnt") or 0)
+        has_fatigue = bool(g.get("has_fatigue"))
+        fat_list = g.get("fat_list") or []
+        fat_str = g.get("fat_str") or "양 팀 정상 휴식"
+        def _format_fat_spoken(fl):
+            if not fl:
+                return "양 팀 정상 휴식"
+            by_team = {}
+            for item in fl:
+                parts = item.split()
+                if len(parts) >= 2:
+                    t_nm, tag = " ".join(parts[:-1]), parts[-1].replace("4일3경기", "4일 3경기")
+                    by_team.setdefault(t_nm, []).append(tag)
+                else:
+                    by_team.setdefault("", []).append(item.replace("4일3경기", "4일 3경기"))
+            segs = []
+            for t_nm, tags in by_team.items():
+                joined = "과 ".join(tags) if len(tags) == 2 and tags[0].endswith("백") else ", ".join(tags)
+                segs.append(f"{t_nm} {joined}".strip())
+            return ", ".join(segs)
+        fat_spoken = _format_fat_spoken(fat_list)
+        proj_h = _safe_float(g.get("proj_h"))
+        proj_a = _safe_float(g.get("proj_a"))
+        model_total = _safe_float(g.get("model_total"))
+        total_line = _safe_float(g.get("total_line"))
+
+        # 핵심 시그널 추출 (실제 일정 피로와 결장 변수를 명확히 분리!)
         if gap >= 5.0:
-            signals.append((gap * 2.5, "MARKET_AI_GAP", f"시장({fav_shin:.0f}%) vs AI({fav_mod:.0f}%) {gap:.1f}%p 차"))
+            signals.append((gap * 2.5, "MARKET_AI_GAP", f"시장({fav_shin:.0f}%) vs AI({fav_mod:.0f}%) {gap:.1f}%p 시각 차"))
         if 45.0 <= md_h <= 55.0 and l10_h is not None and l10_a is not None and abs(l10_h - l10_a) >= 2:
-            lead = ko_h if l10_h > l10_a else ko_a
-            signals.append((13.0, "BOUNDARY_L10", f"박빙 경계 속 {lead} 최근 10G 흐름 우세 ({l10_h}승 vs {l10_a}승)"))
+            l10_lead = ko_h if l10_h > l10_a else ko_a
+            signals.append((14.0, "BOUNDARY_L10", f"박빙 경계 · 최근 10G {l10_lead} 우세 ({l10_h}승 vs {l10_a}승)"))
         if ou_pat in ("high", "low"):
-            signals.append((10.5, "OU_PATTERN", f"AI {ou_lbl} ({mid_clean})"))
-        if any(("백투백" in r or "4일3" in r or "결장" in r) for r in risks):
-            r_top = next((r for r in risks if any(k in r for k in ("백투백", "4일3", "결장"))), risks[0])
-            signals.append((9.0, "FATIGUE", f"핵심 변수: {r_top}"))
-        if ai_fav_mod >= 68.0:
-            signals.append((7.8, "DOMINANT", f"{ai_fav_name} AI 승률 {ai_fav_mod:.0f}% 압도적 우세"))
-        elif ai_fav_mod >= 56.0:
+            signals.append((11.0, "OU_PATTERN", f"AI {ou_lbl} ({mid_clean})"))
+        if has_fatigue:
+            signals.append((9.5, "FATIGUE", f"일정 변수: {fat_str}"))
+        if (inj_h_cnt + inj_a_cnt) >= 5 or max(inj_h_cnt, inj_a_cnt) >= 4:
+            signals.append((8.8, "INJURY_WAVE", f"결장 변수: 홈 {inj_h_cnt}명 · 원정 {inj_a_cnt}명"))
+        if tier == "DOMINANT":
+            signals.append((8.0, "DOMINANT", f"{ai_fav_name} AI 승률 {ai_fav_mod:.0f}% 압도적 우세"))
+        elif tier == "CLEAR_EDGE":
             signals.append((7.2, "CLEAR_EDGE", f"{ai_fav_name} AI 승률 {ai_fav_mod:.0f}% 뚜렷한 우세"))
+        elif tier == "TIGHT_CLASH":
+            signals.append((7.0, "TIGHT_CLASH", f"홈 {md_h:.0f}% vs 원정 {md_a:.0f}% 팽팽한 박빙 접전"))
         else:
-            signals.append((6.8, "TIGHT_CLASH", f"홈 {md_h:.0f}% vs 원정 {md_a:.0f}% 박빙 접전"))
+            signals.append((6.6, "SLIGHT_EDGE", f"{ai_fav_name} AI 승률 {ai_fav_mod:.0f}% 근소 우세"))
+
         signals.sort(key=lambda x: x[0], reverse=True)
         primary = signals[0][1]
         top_summary = signals[0][2]
 
+        # ---- 1) Slide B 하단 1줄 핵심 배너 (core_takeaway: 실제 수치 기반) ----
+        net_lead = ko_h if net_h >= net_a else ko_a
+        net_lead_v = net_h if net_h >= net_a else net_a
+        net_lead_rk = net_rk_h if net_h >= net_a else net_rk_a
         if primary == "MARKET_AI_GAP":
-            core_takeaway = f"시장-AI {gap:.1f}%p 시각 차 · 공수 효율 격차 핵심 점검"
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 시장 평가와 AI 효율 모델이 {gap:.1f}퍼센트포인트 엇갈린 핵심 매치업입니다. 시장은 {fav_name} 승률을 {fav_shin:.0f}퍼센트로 보지만 AI는 {fav_mod:.0f}퍼센트로 판단했습니다."
-            sb = f"상세 매치업 지표를 보면 단순 승패 기록보다 슈팅 효율과 외곽 수비 순위 차이가 이 간극을 만들었습니다. {f'여기에 AI {ou_lbl}까지 포착돼 경기 템포가 빠르게 흘러갈지 주목해 보세요.' if ou_lbl else '양 팀의 실효 야투율과 상대 3점 허용률 상성이 승부처를 가를 핵심 포인트입니다.'}"
+            dir_short = "더 높게" if fav_diff > 0 else "더 신중하게"
+            core_takeaway = f"시장-AI {gap:.1f}%p 시각 차 · AI는 {fav_name} 승률을 {dir_short} 평가"
         elif primary == "BOUNDARY_L10":
-            lead = ko_h if (l10_h or 0) > (l10_a or 0) else ko_a
-            core_takeaway = f"박빙 경계 핵심 · 최근 10G 흐름 {ko_h} {l10_h}승 vs {ko_a} {l10_a}승"
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 AI 승률이 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트로 팽팽한 박빙 구도입니다."
-            sb = f"세부 지표를 열어보면 최근 10경기 흐름이 {ko_h} {l10_h}승, {ko_a} {l10_a}승으로 {i_ga(lead)} 확실히 앞서 있습니다. 이런 박빙 대결에서는 최근 상승세를 탄 팀의 4쿼터 클러치 집중력과 외곽 수비력을 우선 확인하시기 바랍니다."
+            l10_lead = ko_h if (l10_h or 0) > (l10_a or 0) else ko_a
+            core_takeaway = f"박빙 경계 핵심 · 최근 10G {ko_h} {l10_h}승 vs {ko_a} {l10_a}승 ({l10_lead} 우세)"
         elif primary == "OU_PATTERN":
-            mc = mid_clean.replace(f"· {ou_lbl}", "").strip()
-            core_takeaway = f"AI {ou_lbl} 포착 · {mc}"
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 승패 구도 못지않게 총점 흐름이 돋보입니다. AI 승률은 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트이며, {ou_lbl} 시그널이 강하게 잡혔습니다."
-            sb = f"상세 지표에서 양 팀의 실효 야투율과 3점 성공률, 그리고 경기 템포가 뚜렷한 방향을 가리키고 있습니다. 수비 로테이션 강도와 외곽 슛 감각이 초반부터 살아나는지 지켜보는 것이 핵심입니다."
+            tot_txt = f"총점 {total_line:.1f}점" if total_line is not None else mid_clean.replace(f"· {ou_lbl}", "").strip()
+            if abs(net_h - net_a) >= 5.0 and net_lead_rk:
+                core_takeaway = f"AI {ou_lbl}({tot_txt}) · 순효율 {net_lead} {net_lead_rk}위 우위"
+            else:
+                core_takeaway = f"AI {ou_lbl} 포착({tot_txt}) · 슈팅 효율과 템포 점검"
         elif primary == "FATIGUE":
-            r_clean = top_summary.replace("핵심 변수: ", "")
-            core_takeaway = f"일정·결장 변수 주목 · {r_clean}"
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 AI 승률 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트 구도지만, 하단 변수 칩에 뜬 {_format_risk_phrase(r_clean)} 크게 작용할 매치업입니다."
-            sb = f"상세 공수 효율 지표와 함께 최근 10경기 흐름, 그리고 경기 직전 확정 부상자 리포트를 반드시 대조하셔야 합니다. 일정 피로가 누적된 쪽은 4쿼터 외곽 수비와 리바운드 집중력이 급격히 떨어질 수 있습니다."
+            rk_part = f" · 순효율 {net_lead} {net_lead_rk}위" if (abs(net_h - net_a) >= 4.0 and net_lead_rk) else ""
+            core_takeaway = f"체력 변수({fat_str}){rk_part} · 4쿼터 집중력 핵심"
+        elif primary == "INJURY_WAVE":
+            core_takeaway = f"결장 변수(홈 {inj_h_cnt}명·원정 {inj_a_cnt}명) · 로테이션 공백 핵심"
+        elif tier == "DOMINANT":
+            rk_part = f"순효율 {net_lead_rk}위" if net_lead_rk else f"AI {ai_fav_mod:.0f}%"
+            core_takeaway = f"{ai_fav_name} 압도적 우세({rk_part}) · 슈팅 효율 격차 주목"
+        elif tier == "CLEAR_EDGE":
+            core_takeaway = f"{ai_fav_name} 뚜렷한 우세(AI {ai_fav_mod:.0f}%) · 외곽 슈팅과 수비 상성 체크"
+        elif tier == "TIGHT_CLASH":
+            core_takeaway = f"팽팽한 박빙 승부(AI {md_h:.0f}%:{md_a:.0f}%) · 3점 효율과 클러치 핵심"
         else:
-            tier_ko = "압도적 우세" if ai_fav_mod >= 68.0 else ("뚜렷한 우세" if ai_fav_mod >= 56.0 else "팽팽한 접전")
-            core_takeaway = f"{ai_fav_name} {tier_ko} · 외곽 슈팅과 수비 상성 체크"
-            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 AI 효율 모델 기준 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트로 {ai_fav_name} 쪽이 {tier_ko}를 보이는 매치업입니다."
-            sb = f"상세 지표에서는 양 팀의 순 효율 마진과 3점 성공률, 그리고 상대 3점 허용률의 공수 상성이 승부를 가를 전망입니다. 리그 전체 30팀 기준 외곽 수비 순위 격차를 중심으로 관전해 보시기 바랍니다."
+            core_takeaway = f"{ai_fav_name} 근소 우세 구도 · 공수 슈팅 밸런스 점검"
+
+        # ---- 2) Slide A 대본 (오직 Slide A 화면 내용만 · 정확한 4단계 승률 표현 · 피로/결장 정확 구분) ----
+        if tier == "DOMINANT":
+            win_stmt = f"AI 모델 기준 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트로 {i_ga(ai_fav_name)} 압도적인 우세를 점한 일방적 구도입니다."
+        elif tier == "CLEAR_EDGE":
+            win_stmt = f"AI 모델 기준 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트로 {ai_fav_name} 쪽으로 무게추가 분명하게 기운 승부입니다."
+        elif tier == "TIGHT_CLASH":
+            win_stmt = f"AI 모델 기준 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트로 어느 한쪽으로 쉽게 기울지 않는 팽팽한 박빙 승부입니다."
+        else:
+            win_stmt = f"AI 모델 기준 홈 {md_h:.0f}퍼센트, 원정 {md_a:.0f}퍼센트로 {i_ga(ai_fav_name)} 근소한 우세를 잡은 구도입니다."
+
+        # Slide A 보조 포인트 (하단 칩 / 총점 / 결장 중 가장 중요한 1개)
+        extra_a = ""
+        if has_fatigue:
+            extra_a = f" 다만 하단 변수 칩에 {fat_spoken} 강행군이 걸려 있어 후반 체력 관리가 핵심 변수로 꼽힙니다."
+        elif ou_lbl and total_line is not None:
+            extra_a = f" 특히 총점 기준선 {total_line:.1f}점 구간에서 AI {ou_lbl}이 강하게 포착돼 점수대 흐름까지 함께 봐야 합니다."
+        elif (inj_h_cnt + inj_a_cnt) >= 5 or max(inj_h_cnt, inj_a_cnt) >= 4:
+            extra_a = f" 양 팀 모두 정상 휴식이지만 결장 인원이 홈 {inj_h_cnt}명, 원정 {inj_a_cnt}명으로 적지 않아 주축 로테이션 공백이 중요한 경기입니다."
+        elif l10_h is not None and l10_a is not None and abs(l10_h - l10_a) >= 3:
+            l10_lead = ko_h if l10_h > l10_a else ko_a
+            extra_a = f" 최근 10경기 흐름에서는 {ko_h} {l10_h}승, {ko_a} {l10_a}승으로 {l10_lead} 쪽 기세가 뚜렷하게 앞섭니다."
+        elif proj_h is not None and proj_a is not None and total_line is not None:
+            extra_a = f" AI 예상 스코어는 {ko_h} {proj_h:.0f}점, {ko_a} {proj_a:.0f}점이며 총점 기준선은 {total_line:.1f}점으로 잡혀 있습니다."
+
+        if primary == "MARKET_AI_GAP":
+            dir_ko = "더 높게" if fav_diff > 0 else "한 단계 신중하게"
+            gap_extra = ""
+            if has_fatigue:
+                gap_extra = f" 여기에 {fat_spoken} 일정 부담까지 겹쳐 있어 변수가 큽니다."
+            elif ou_lbl and total_line is not None:
+                gap_extra = f" 함께 표시된 총점 {total_line:.1f}점 구간에서는 AI {ou_lbl}도 포착됐습니다."
+            sa = (
+                f"{wa_gwa(ko_h)} {ko_a} 경기는 시장과 AI의 시각이 {gap:.1f}퍼센트포인트나 엇갈린 핵심 매치업입니다. "
+                f"시장은 {fav_name} 승률을 {fav_shin:.0f}퍼센트로 보지만, AI 모델은 {fav_mod:.0f}퍼센트로 {dir_ko} 평가했습니다.{gap_extra}"
+            )
+        elif primary == "BOUNDARY_L10":
+            l10_lead = ko_h if (l10_h or 0) > (l10_a or 0) else ko_a
+            sa = (
+                f"{wa_gwa(ko_h)} {ko_a} 경기는 {win_stmt} "
+                f"이런 박빙 경계에서는 최근 10경기 흐름이 {ko_h} {l10_h}승, {ko_a} {l10_a}승으로 앞선 {l10_lead} 쪽 기세를 주목할 만합니다."
+            )
+        elif primary == "OU_PATTERN":
+            tot_txt = f"예상 총점 기준선 {total_line:.1f}점에서 " if total_line is not None else ""
+            fat_add = f" 여기에 {fat_spoken} 일정 변수까지 겹쳐 있습니다." if has_fatigue else ""
+            sa = (
+                f"{wa_gwa(ko_h)} {ko_a} 경기는 {win_stmt} "
+                f"특히 {tot_txt}AI {ou_lbl} 시그널이 강하게 잡혀 득점 흐름이 돋보이는 매치업입니다.{fat_add}"
+            )
+        else:
+            sa = f"{wa_gwa(ko_h)} {ko_a} 경기는 {win_stmt}{extra_a}"
+
+        # ---- 3) Slide B 대본 (오직 Slide B 3대 카드 수치만 · 경기별 고유 공수 충돌 분석 · '대' 및 승률 % 반복 절대 금지!) ----
+        # (b1) 카드 1(유효 야투율 eFG% · 허용) & 카드 2(3점 화력 3P% · 허용) 중 가장 결정적인 격차 1개 짚기
+        def _rk(v):
+            return f" 리그 {v}위" if v else ""
+
+        efg_gap = abs((efg_h or 0) - (efg_a or 0)) if (efg_h is not None and efg_a is not None) else 0.0
+        opp_efg_gap = abs((opp_efg_h or 0) - (opp_efg_a or 0)) if (opp_efg_h is not None and opp_efg_a is not None) else 0.0
+        tp_rk_gap = abs((tp_rk_h or 15) - (tp_rk_a or 15)) if (tp_rk_h and tp_rk_a) else 0
+
+        if tp_h and tp_a and tp_rk_h and opp_tp_rk_a and tp_rk_h <= 8 and opp_tp_rk_a >= 20:
+            b1 = (
+                f"세부 공수 지표를 보면 {ko_h}의 3점 성공률이 {tp_h:.1f}퍼센트로 리그 {tp_rk_h}위인 반면, "
+                f"{ko_a}의 상대 3점 허용이 {opp_tp_a:.1f}퍼센트로 {opp_tp_rk_a}위에 머물러 외곽 화력 충돌이 가장 뚜렷합니다."
+            )
+        elif tp_h and tp_a and tp_rk_a and opp_tp_rk_h and tp_rk_a <= 8 and opp_tp_rk_h >= 20:
+            b1 = (
+                f"세부 공수 지표를 보면 원정 {ko_a}의 3점 성공률이 {tp_a:.1f}퍼센트로 리그 {tp_rk_a}위인데, "
+                f"{ko_h}의 외곽 3점 허용이 {opp_tp_h:.1f}퍼센트로 {opp_tp_rk_h}위로 헐거워 외곽포에서 승부가 갈릴 구도입니다."
+            )
+        elif efg_h is not None and efg_a is not None and (efg_gap >= 2.2 or (efg_rk_h and efg_rk_a and abs(efg_rk_h - efg_rk_a) >= 12)):
+            if efg_h >= efg_a:
+                b_nm, b_v, b_r, w_nm, w_v, w_r = ko_h, efg_h, efg_rk_h, ko_a, efg_a, efg_rk_a
+            else:
+                b_nm, b_v, b_r, w_nm, w_v, w_r = ko_a, efg_a, efg_rk_a, ko_h, efg_h, efg_rk_h
+            tp_note = ""
+            if tp_h and tp_a and tp_rk_gap >= 10:
+                tp_lead = ko_h if (tp_rk_h or 30) < (tp_rk_a or 30) else ko_a
+                tp_lead_v = tp_h if tp_lead == ko_h else tp_a
+                tp_lead_r = tp_rk_h if tp_lead == ko_h else tp_rk_a
+                tp_note = f" 여기에 3점 성공률도 {i_ga(tp_lead)} {tp_lead_v:.1f}퍼센트로 리그 {tp_lead_r}위에 올라 공격 효율 격차가 큽니다."
+            b1 = (
+                f"세부 슈팅 효율을 보면 {ko_h} 유효 야투율 {efg_h:.1f}퍼센트{_rk(efg_rk_h)}, {ko_a} {efg_a:.1f}퍼센트{_rk(efg_rk_a)}로 "
+                f"{i_ga(b_nm)} 야투 완성도에서 확실히 앞서 있습니다.{tp_note}"
+            )
+        elif tp_h is not None and tp_a is not None and tp_rk_gap >= 10:
+            tp_lead = ko_h if (tp_rk_h or 30) < (tp_rk_a or 30) else ko_a
+            b1 = (
+                f"외곽 슈팅 지표를 보면 3점 성공률이 {ko_h} {tp_h:.1f}퍼센트{_rk(tp_rk_h)}, {ko_a} {tp_a:.1f}퍼센트{_rk(tp_rk_a)}로 "
+                f"{i_ga(tp_lead)} 외곽 화력에서 뚜렷한 우위를 점하고 있습니다."
+            )
+        elif opp_efg_h is not None and opp_efg_a is not None and opp_efg_gap >= 1.8:
+            def_lead = ko_h if opp_efg_h < opp_efg_a else ko_a
+            b1 = (
+                f"공수 슈팅 지표를 보면 공격 유효 야투율은 {ko_h} {efg_h:.1f}퍼센트, {ko_a} {efg_a:.1f}퍼센트로 비슷하지만, "
+                f"상대 슈팅 허용에서 {ko_h} {opp_efg_h:.1f}퍼센트{_rk(opp_efg_rk_h)}, {ko_a} {opp_efg_a:.1f}퍼센트{_rk(opp_efg_rk_a)}로 {i_ga(def_lead)} 수비 억지력이 돋보입니다."
+            )
+        elif efg_h is not None and efg_a is not None and tp_h is not None and tp_a is not None:
+            b1 = (
+                f"세부 슈팅 지표를 보면 유효 야투율은 {ko_h} {efg_h:.1f}퍼센트{_rk(efg_rk_h)}, {ko_a} {efg_a:.1f}퍼센트{_rk(efg_rk_a)}이고, "
+                f"3점 성공률은 {ko_h} {tp_h:.1f}퍼센트, {ko_a} {tp_a:.1f}퍼센트로 양 팀 화력이 팽팽하게 맞물려 있습니다."
+            )
+        else:
+            b1 = f"세부 공수 매치업에서는 양 팀의 유효 야투율과 외곽 3점 수비 로테이션 완성도가 초반 흐름을 가릅니다."
+
+        # (b2) 카드 3(순효율 마진 NetRtg · 30팀 순위 · 경기 속도 Pace · 총점 패턴)
+        net_diff = abs(net_h - net_a)
+        pace_diff = abs(pace_h - pace_a)
+        tot_part = f"총점 기준선 {total_line:.1f}점" if total_line is not None else "예상 총점 구간"
+        ro_a = "로" if net_rk_a else "으로"
+        if net_diff >= 5.5:
+            net_stmt = (
+                f"팀 체급을 보여주는 순효율 마진에서도 {ko_h} {net_h:+.1f}점{_rk(net_rk_h)}, "
+                f"{ko_a} {net_a:+.1f}점{_rk(net_rk_a)}{ro_a} {i_ga(net_lead)} 확실한 전력 우위를 기록 중입니다."
+            )
+        elif net_diff >= 2.0:
+            net_stmt = (
+                f"순효율 마진은 {ko_h} {net_h:+.1f}점{_rk(net_rk_h)}, {ko_a} {net_a:+.1f}점{_rk(net_rk_a)}{ro_a} "
+                f"{i_ga(net_lead)} 공수 밸런스에서 한 발 앞서 있습니다."
+            )
+        else:
+            net_stmt = (
+                f"순효율 마진은 {ko_h} {net_h:+.1f}점{_rk(net_rk_h)}, {ko_a} {net_a:+.1f}점{_rk(net_rk_a)}{ro_a} "
+                f"양 팀의 시즌 전체 전력 격차는 크지 않습니다."
+            )
+
+        if ou_pat == "low" and total_line is not None:
+            mt_txt = f" AI 예상 총점이 {model_total:.1f}점으로" if model_total is not None else ""
+            pace_stmt = f"{mt_txt} {tot_part} 아래의 저득점 패턴이 포착돼 수비 중심의 빡빡한 공방전이 예상됩니다."
+        elif ou_pat == "high" and total_line is not None:
+            mt_txt = f" AI 예상 총점이 {model_total:.1f}점으로" if model_total is not None else ""
+            pace_stmt = f"{mt_txt} {tot_part}을 웃도는 다득점 패턴이 켜져 시원한 화력전 양상을 주목할 만합니다."
+        elif pace_diff >= 2.5:
+            fast_tm = ko_h if pace_h > pace_a else ko_a
+            pace_stmt = f" 경기 속도는 {ko_h} {pace_h:.1f}, {ko_a} {pace_a:.1f}로 {i_ga(fast_tm)} 템포를 끌어올려 주도권을 쥐려는 구도입니다."
+        else:
+            pace_stmt = f" 경기 속도는 {ko_h} {pace_h:.1f}, {ko_a} {pace_a:.1f}이며 {tot_part}을 기준으로 공방이 펼쳐집니다."
+        b2 = net_stmt + pace_stmt
+
+        # (b3) 이 경기에서 시청자가 최종 판단해야 할 결정적 관전 결론 1문장 (중복/상투어 원천 차단)
+        fav_is_fatigued = has_fatigue and any(ai_fav_name in f_item for f_item in fat_list)
+        if primary == "MARKET_AI_GAP":
+            b3 = (
+                f"이처럼 시즌 순효율과 슈팅 지표, 최근 현장 변수가 엇갈리는 매치업인 만큼, "
+                f"1쿼터 초반 외곽 슛 감각과 수비 리바운드 장악이 어느 쪽으로 기우는지가 오늘 경기 최대 승부처입니다."
+            )
+        elif has_fatigue and fav_is_fatigued:
+            b3 = (
+                f"객관적 지표는 {ai_fav_name} 쪽이 앞서지만 {fat_spoken} 일정 부담이 걸려 있어, "
+                f"후반 4쿼터 수비 로테이션과 외곽 집중력이 무너지지 않는지가 이변 여부를 가를 핵심 포인트입니다."
+            )
+        elif has_fatigue:
+            b3 = (
+                f"여기에 {fat_spoken} 강행군 변수까지 겹쳐 있어, 후반으로 갈수록 체력이 떨어진 쪽의 "
+                f"외곽 수비와 리바운드 집중력이 급격히 흔들릴 수 있다는 점을 꼭 염두에 두시기 바랍니다."
+            )
+        elif l10_h is not None and l10_a is not None and abs(l10_h - l10_a) >= 3:
+            l10_lead = ko_h if l10_h > l10_a else ko_a
+            b3 = (
+                f"최근 10경기 성적도 {ko_h} {l10_h}승, {ko_a} {l10_a}승으로 {l10_lead} 쪽 상승세가 뚜렷한 만큼, "
+                f"초반 기세 싸움에서 밀리지 않는 것이 오늘 경기의 가장 중요한 분수령입니다."
+            )
+        elif (inj_h_cnt + inj_a_cnt) >= 5 or max(inj_h_cnt, inj_a_cnt) >= 4:
+            b3 = (
+                f"일정 피로는 없지만 홈 {inj_h_cnt}명, 원정 {inj_a_cnt}명의 결장 변수가 큰 경기이므로, "
+                f"경기 직전 확정 선발 라인업과 벤치 구간 득점 공백을 최우선으로 확인하시기 바랍니다."
+            )
+        elif ou_pat == "low":
+            b3 = (
+                f"공수 효율 대비 득점이 억제될 가능성이 큰 흐름인 만큼, 전반전 3점 성공률과 "
+                f"하프코트 수비 완성도가 승패와 총점 흐름을 동시에 가를 핵심입니다."
+            )
+        elif ou_pat == "high":
+            b3 = (
+                f"양 팀 모두 공격 비중이 높아질 구도인 만큼, 빠른 트랜지션 득점과 외곽 3점 폭발력이 "
+                f"어느 쪽에서 먼저 터지느냐가 오늘 경기의 결정적 관전 포인트입니다."
+            )
+        elif tier == "DOMINANT":
+            b3 = (
+                f"슈팅 효율과 순효율 모두 격차가 큰 만큼, 초반 1쿼터부터 {ai_fav_name} 쪽이 "
+                f"정상 야투 리듬만 유지하면 일방적인 흐름으로 굳어질 가능성이 높습니다."
+            )
+        else:
+            b3 = (
+                f"결국 외곽 3점 수비 로테이션과 후반 클러치 구간 턴오버 관리에서 "
+                f"먼저 안정을 찾는 팀이 오늘 경기의 주도권을 가져갈 전망입니다."
+            )
+
+        sb = f"{b1} {b2} {b3}"
 
     g["primary_angle"] = primary
     g["win_tier"] = tier
@@ -1897,8 +2170,18 @@ def enhance_scripts_with_gemini(games, sport, date_range_ko, window_label=""):
                 }
             elif sport == "nba":
                 item["slide_b_data"] = {
-                    "l10": f"홈 {g.get('l10_h', '-')}, 원정 {g.get('l10_a', '-')}",
-                    "hero_cards": g.get("hero_cards", []),
+                    "efg": f"홈 {g.get('efg_h')}% ({g.get('efg_rk_h')}위), 원정 {g.get('efg_a')}% ({g.get('efg_rk_a')}위)",
+                    "opp_efg": f"홈 허용 {g.get('opp_efg_h')}% ({g.get('opp_efg_rk_h')}위), 원정 허용 {g.get('opp_efg_a')}% ({g.get('opp_efg_rk_a')}위)",
+                    "tp_pct": f"홈 {g.get('tp_h')}% ({g.get('tp_rk_h')}위), 원정 {g.get('tp_a')}% ({g.get('tp_rk_a')}위)",
+                    "opp_tp_pct": f"홈 허용 {g.get('opp_tp_h')}% ({g.get('opp_tp_rk_h')}위), 원정 허용 {g.get('opp_tp_a')}% ({g.get('opp_tp_rk_a')}위)",
+                    "netrtg": f"홈 {float(g.get('net_h') or 0):+.1f} ({g.get('net_rk_h')}위), 원정 {float(g.get('net_a') or 0):+.1f} ({g.get('net_rk_a')}위)",
+                    "pace": f"홈 {float(g.get('pace_h') or 99.5):.1f} ({g.get('pace_rk_h')}위), 원정 {float(g.get('pace_a') or 99.5):.1f} ({g.get('pace_rk_a')}위)",
+                    "l10": f"홈 {g.get('l10_h') or '-'}, 원정 {g.get('l10_a') or '-'}",
+                    "has_fatigue": bool(g.get("has_fatigue")),
+                    "fatigue_detail": g.get("fat_str", "양 팀 정상 휴식"),
+                    "injuries": f"홈 {g.get('inj_h_cnt', 0)}명, 원정 {g.get('inj_a_cnt', 0)}명",
+                    "total_line": g.get("total_line"),
+                    "model_total": g.get("model_total"),
                 }
             payload_games.append(item)
 
@@ -1910,11 +2193,13 @@ def enhance_scripts_with_gemini(games, sport, date_range_ko, window_label=""):
 [화면-나레이션 100% 분리 및 발음 절대 규칙]
 1. **숫자 사이 '대' 절대 사용 금지**: TTS 발음이 어색하므로 "1.05 대 1.86", "홈 59% 대 원정 19%"처럼 숫자 사이에 '대'를 절대 쓰지 마세요! 반드시 "홈 59퍼센트, 원정 19퍼센트", "기대득점 1.05, 기대실점 1.86"처럼 항목명과 쉼표로 자연스럽게 끊어 쓰세요.
 2. **script_a (화면 A 전용 · 2~3문장 · 공백 포함 95~145자)**:
-   - 오직 `slide_a_data`에 있는 정보만 말하세요: 매치업, 엘로/전적, 시장 승률 vs AI 승률 구도, 예상 득점 패턴, 하단 변수 칩.
+   - 오직 `slide_a_data`에 있는 정보만 말하세요: 매치업, 시장 승률 vs AI 승률 구도, 예상 득점 패턴, 하단 변수 칩. 엘로 레이팅은 가급적 언급하지 말고, 150점 이상 크게 벌어지고 다른 핵심 변수가 없을 때만 전력 차 근거로 짧게 언급하세요.
    - **절대 금지**: 아직 화면 B가 나오기 전이므로 최근 5경기 유효슈팅·기대득실·승점/기대승점을 절대 먼저 언급하지 마세요!
    - **승률 격차 표현 정확성**: `win_tier`가 `DOMINANT`면 "압도적 우세", `CLEAR_EDGE`면 "뚜렷한 우세", `TIGHT_CLASH`일 때만 "박빙", `SLIGHT_EDGE`일 때만 "근소 우세"로 정확히 표현하세요.
-3. **script_b (화면 B 전용 · 3~4문장 · 공백 포함 155~220자)**:
-   - 오직 `slide_b_data`에 있는 정보만 깊이 있게 분석하세요: (축구) 최근 5경기 유효슈팅 공수 비교, 기대득점·기대실점 비교, 실제 승점과 기대승점(거품/불운 여부)을 구체적 숫자와 함께 짚고 명쾌한 관전 결론으로 마무리하세요. (NBA) 최근 10경기 흐름과 18대 핵심 공수 매치업 지표로 구체적 분석과 관전 결론을 내세요.
+3. **script_b (화면 B 전용 · 3~4문장 · 공백 포함 165~235자)**:
+   - 오직 `slide_b_data`에 있는 실제 숫자를 인용해 이 경기만의 핵심 승부처를 날카롭게 짚으세요:
+     * (축구) 최근 5경기 유효슈팅 공수 비교, 기대득점·기대실점 비교, 실제 승점과 기대승점(거품/불운 여부)을 구체적 숫자와 함께 짚고 명쾌한 관전 결론으로 마무리하세요.
+     * (NBA) 반드시 `유효 야투율(eFG%)`, `3점 성공률(3P%)·상대 허용`, `순효율 마진(NetRtg)`과 **30팀 리그 순위**, 그리고 `경기 속도·총점 패턴·최근 10경기 흐름` 중 이 경기에서 가장 극명한 격차나 상성 충돌을 구체적 숫자로 짚고, 무엇이 승부를 가를지 명확한 결론을 내세요. `has_fatigue`가 `false`인데 "일정 피로"를 언급하거나, 숫자를 빼고 두루뭉술하게 "상세 지표를 대조하세요" 같은 상투어는 절대 쓰지 마세요!
    - **절대 금지**: 화면 A에서 이미 보여주고 넘어온 시장 승률·AI 승률 퍼센트(%)를 화면 B에서 다시 반복하지 마세요!
 4. **core_takeaway (화면 B 하단 1줄 배너 · 공백 포함 26~44자, 이모지 금지)**: 이 경기에서 시청자가 기억해야 할 가장 날카로운 한 줄 핵심.
 5. **보안·클린 규칙**: 제공된 JSON 수치만 사용, 내부 수식 비율 금지, 베팅/배당/토토/폴더/픽/수익 등 사행성 단어 절대 금지.
@@ -1955,7 +2240,7 @@ def enhance_scripts_with_gemini(games, sport, date_range_ko, window_label=""):
                     sa = str(row.get("script_a") or "").strip()
                     sb = str(row.get("script_b") or "").strip()
                     ct = _clean_ui_text(str(row.get("core_takeaway") or "").strip())
-                    bad_a = sport == "soccer" and any(k in sa for k in ("기대승점", "최근 5경기", "유효슈팅"))
+                    bad_a = (sport == "soccer" and any(k in sa for k in ("기대승점", "최근 5경기", "유효슈팅"))) or (sport == "nba" and any(k in sa for k in ("유효 야투율", "3점 성공률", "순효율 마진")))
                     bad_b = any(k in sb for k in ("AI 승률", "시장 승률", "에이아이 승률"))
                     if len(sa) >= 40 and len(sb) >= 70 and not bad_a and not bad_b and not any(b in (sa + sb + ct) for b in banned):
                         g["script_a"] = sa
@@ -2886,8 +3171,8 @@ def _synth_gemini_tts(text, out_mp3, api_key, voice_name="Charon"):
                 os.remove(pp)
 
 
-async def synth_tts(text, out_mp3, voice="ko-KR-InJoonNeural", rate="+6%", pitch="+2Hz"):
-    """v5.1: 목소리 흔들림·발음 오류 원천 차단을 위해 가장 젊은 톤의 단일 음성(ko-KR-InJoonNeural)으로 100% 통일"""
+async def synth_tts(text, out_mp3, voice="ko-KR-SunHiNeural", rate="+6%", pitch="+0Hz"):
+    """v5.3: 한국어 발음이 가장 또렷하고 밝고 젊은 단일 음성(ko-KR-SunHiNeural)으로 100% 통일"""
     import edge_tts
     clean = tts_clean(text)
     last_err = None
