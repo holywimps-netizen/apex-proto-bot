@@ -1,6 +1,11 @@
 name: ApexJudge Weekly YouTube Video Generator
 
 on:
+  schedule:
+    # 매주 토요일 오전 09:47 KST (UTC 토요일 00:47) -> 유럽 축구(soccer) 자동 생성
+    - cron: '47 0 * * 6'
+    # 매주 월요일 오후 02:17 KST (UTC 월요일 05:17) -> NBA(nba) 자동 생성
+    - cron: '17 5 * * 1'
   workflow_dispatch:
     inputs:
       sport:
@@ -20,6 +25,20 @@ jobs:
   build-youtube-package:
     runs-on: ubuntu-latest
     steps:
+      - name: Resolve target sport & max games
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            if [ "${{ github.event.schedule }}" = "47 0 * * 6" ]; then
+              echo "TARGET_SPORT=soccer" >> "$GITHUB_ENV"
+            else
+              echo "TARGET_SPORT=nba" >> "$GITHUB_ENV"
+            fi
+            echo "MAX_GAMES=5" >> "$GITHUB_ENV"
+          else
+            echo "TARGET_SPORT=${{ github.event.inputs.sport || 'nba' }}" >> "$GITHUB_ENV"
+            echo "MAX_GAMES=${{ github.event.inputs.max_games || '5' }}" >> "$GITHUB_ENV"
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -41,12 +60,12 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          python3 apexjudge_yt_builder.py --sport "${{ github.event.inputs.sport || 'nba' }}" --max-games "${{ github.event.inputs.max_games || '5' }}" --out-dir yt_output
+          python3 apexjudge_yt_builder.py --sport "${{ env.TARGET_SPORT }}" --max-games "${{ env.MAX_GAMES }}" --out-dir yt_output
 
       - name: Upload YouTube Package Artifact (7 days retention)
         uses: actions/upload-artifact@v4
         with:
-          name: apexjudge-youtube-${{ github.event.inputs.sport || 'nba' }}-${{ github.run_number }}
+          name: apexjudge-youtube-${{ env.TARGET_SPORT }}-${{ github.run_number }}
           path: |
             yt_output/*.mp4
             yt_output/*.png
