@@ -2,43 +2,41 @@ name: ApexJudge Weekly YouTube Video Generator
 
 on:
   schedule:
-    # 매주 토요일 오전 09:47 KST (UTC 토요일 00:47) -> 유럽 축구(soccer) 자동 생성
+    # 매주 토요일 오전 09:47 KST (UTC 00:47) -> 유럽 축구 토 밤~일 아침
     - cron: '47 0 * * 6'
-    # 매주 월요일 오후 02:17 KST (UTC 월요일 05:17) -> NBA(nba) 자동 생성
+    # 매주 일요일 오전 09:47 KST (UTC 00:47) -> 유럽 축구 일 밤~월화 아침
+    - cron: '47 0 * * 0'
+    # 매주 월요일 오후 14:17 KST (UTC 05:17) -> NBA 주간 분석
     - cron: '17 5 * * 1'
   workflow_dispatch:
     inputs:
       sport:
         description: "생성할 종목 선택 (nba 또는 soccer)"
         required: true
-        default: "nba"
+        default: "soccer"
         type: choice
         options:
-          - nba
           - soccer
-      max_games:
-        description: "다룰 경기 수 (기본 5경기)"
+          - nba
+      window:
+        description: "축구 일정 구간 (auto / sat_sun: 토밤~일아침 / sun_tue: 일밤~월화아침 / all)"
         required: false
-        default: "5"
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - sat_sun
+          - sun_tue
+          - all
+      max_games:
+        description: "다룰 경기 수 (0 = 해당 구간 전 경기)"
+        required: false
+        default: "0"
 
 jobs:
   build-youtube-package:
     runs-on: ubuntu-latest
     steps:
-      - name: Resolve target sport & max games
-        run: |
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            if [ "${{ github.event.schedule }}" = "47 0 * * 6" ]; then
-              echo "TARGET_SPORT=soccer" >> "$GITHUB_ENV"
-            else
-              echo "TARGET_SPORT=nba" >> "$GITHUB_ENV"
-            fi
-            echo "MAX_GAMES=5" >> "$GITHUB_ENV"
-          else
-            echo "TARGET_SPORT=${{ github.event.inputs.sport || 'nba' }}" >> "$GITHUB_ENV"
-            echo "MAX_GAMES=${{ github.event.inputs.max_games || '5' }}" >> "$GITHUB_ENV"
-          fi
-
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -56,16 +54,41 @@ jobs:
         run: |
           pip install pillow edge-tts
 
+      - name: Resolve Sport & Window
+        id: cfg
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            if [ "${{ github.event.schedule }}" = "47 0 * * 6" ]; then
+              echo "sport=soccer" >> "$GITHUB_OUTPUT"
+              echo "window=sat_sun" >> "$GITHUB_OUTPUT"
+            elif [ "${{ github.event.schedule }}" = "47 0 * * 0" ]; then
+              echo "sport=soccer" >> "$GITHUB_OUTPUT"
+              echo "window=sun_tue" >> "$GITHUB_OUTPUT"
+            else
+              echo "sport=nba" >> "$GITHUB_OUTPUT"
+              echo "window=all" >> "$GITHUB_OUTPUT"
+            fi
+            echo "max_games=0" >> "$GITHUB_OUTPUT"
+          else
+            echo "sport=${{ github.event.inputs.sport || 'soccer' }}" >> "$GITHUB_OUTPUT"
+            echo "window=${{ github.event.inputs.window || 'auto' }}" >> "$GITHUB_OUTPUT"
+            echo "max_games=${{ github.event.inputs.max_games || '0' }}" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build YouTube MP4, Thumbnail & Upload Text
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          python3 apexjudge_yt_builder.py --sport "${{ env.TARGET_SPORT }}" --max-games "${{ env.MAX_GAMES }}" --out-dir yt_output
+          python3 apexjudge_yt_builder.py \
+            --sport "${{ steps.cfg.outputs.sport }}" \
+            --window "${{ steps.cfg.outputs.window }}" \
+            --max-games "${{ steps.cfg.outputs.max_games }}" \
+            --out-dir yt_output
 
       - name: Upload YouTube Package Artifact (7 days retention)
         uses: actions/upload-artifact@v4
         with:
-          name: apexjudge-youtube-${{ env.TARGET_SPORT }}-${{ github.run_number }}
+          name: apexjudge-youtube-${{ steps.cfg.outputs.sport }}-${{ steps.cfg.outputs.window }}-${{ github.run_number }}
           path: |
             yt_output/*.mp4
             yt_output/*.png
